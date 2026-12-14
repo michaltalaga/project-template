@@ -8,6 +8,8 @@
     "quoteStyle": "preferDouble",
     "quoteProps": "asNeeded",
     "useBraces": "maintain",
+    "forInStatement.preferHanging": true,
+    "forOfStatement.preferHanging": true,
     "module.sortImportDeclarations": "maintain",
     "module.sortExportDeclarations": "maintain",
     "importDeclaration.sortNamedImports": "maintain",
