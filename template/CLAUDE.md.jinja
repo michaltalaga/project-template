@@ -49,12 +49,9 @@ Be pragmatic: don't wrap trivial helpers or pure utility functions in an interfa
 
 **Infrastructure.** Storage, networking, time and randomness also sit behind interfaces, so tests and the server can replace them.
 
-## Hooks and events: replace anything without touching the rest
+## Hooks: change a step without touching the rest
 
-Providers are one way to keep parts swappable. Two more keep them independent:
-
-- **Hooks.** Where several parts may change one value or one step (a price, a list, a multi-step sequence), the shared code asks an ordered list of hooks or steps instead of knowing who takes part. Adding or removing a hook needs no change to the code that runs them.
-- **Events.** A change of state is announced as an event on an event bus (an interface). Saving, drawing the screen, sound and anything else listen for events; the code that made the change never calls them directly.
+Providers keep parts swappable; hooks keep them independent. Where several parts may change one value or one step (a price, a list, a multi-step sequence), the shared code asks an ordered list of hooks or steps instead of knowing who takes part. Adding or removing a hook needs no change to the code that runs them.
 
 ## Tests
 
@@ -64,7 +61,7 @@ Nothing is done until it is tested. Every change is covered by tests in the same
 - **End-to-end tests** (Playwright) for every user-facing flow, run against a production build with a fixed random seed. Unit tests alone are never enough for anything the user sees.
 - **Click through the interface.** E2E tests drive the UI the way a user does: click every button, fill every form, walk every screen of the flow, and check that each step works and shows the right result.
 - **Check that it looks right.** For every screen you add or change, take screenshots and look at them yourself. Layout must be tidy: nothing overlapping, cut off, misaligned or unreadable. Keep screenshot comparisons in the E2E suite so visual breakage is caught later.
-- **Test behaviour, not data.** Assert what happened, what didn't happen, and in what order: the state that changed, the events raised, the action refused. Don't assert exact message strings or exception messages; asserting the error's type or the refusal's kind is fine. The exception is user-facing text that is itself the feature, checked in E2E tests. Fewer tests that each check real logic beat many that pin wording.
+- **Test behaviour, not data.** Assert what happened, what didn't happen, and in what order: the state that changed, the action refused. Don't assert exact message strings or exception messages; asserting the error's type or the refusal's kind is fine. The exception is user-facing text that is itself the feature, checked in E2E tests. Fewer tests that each check real logic beat many that pin wording.
 - When the code gets its first layers, add an architecture test that checks that dependencies point inward, and keep it passing.
 - When you add the unit test config, set coverage thresholds in it, and never lower them.
 - Run the full check (`cd {{ app_dir }} && npm run check`) before you call work finished. After changing a hook in `.claude/hooks/` or a script in `.github/scripts/`, also run `node --test ".claude/hooks/*.test.ts"` (and `".github/scripts/*.test.ts"` when there are any).
