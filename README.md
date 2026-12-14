@@ -25,10 +25,36 @@ Copier asks for the project's name, the owner's name, the app's folder and the N
 - **Workflows.** A project's workflows only call the shared workflows in `.github/workflows/` here, at `@main`. A change here reaches every project at once, so a shared workflow must stay compatible with the callers projects already have.
 - **Everything else** is copied into the project, and `uvx copier update` merges later changes into it. The project's `README.md` and the app's `package.json` belong to the project after the first copy, and updates leave them alone.
 
+## A project with its own CI
+
+A project whose own CI checks pull requests, rather than one Node app with `npm run check`, can still use the shared Dependabot workflows. It calls `dependabot-after-ci.yml` each time its CI ends, in place of the Dependabot check: a Dependabot PR merges once that CI passed on it, and a failing one goes to Claude through `fix-dependabot.yml`. Either way, its CI is then started on `main`.
+
+```yaml
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+permissions:
+  contents: read
+jobs:
+  dependabot:
+    uses: michaltalaga/project-template/.github/workflows/dependabot-after-ci.yml@main
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    with:
+      check-command: npm test   # what Claude runs to find the failure and check its fix
+```
+
+Before Claude starts, the project's own composite action at `.github/actions/setup` runs with `full: "true"`, and sets up everything `check-command` needs. `allowed-tools` lets Claude run more than npm, such as `Bash(dotnet:*)`. The project keeps its own `.github/dependabot.yml`.
+
 ## Layering
 
 A template for one kind of project, such as a Cloudflare game, is a separate Copier template applied to the same project after this one, with its own answers file (`_answers_file` in its `copier.yml`), so each can be updated on its own. It adds its own files and puts its rules for Claude in `.claude/rules/`, which Claude Code loads like `CLAUDE.md`.
 
 ## Test
 
-`scripts/test-template.sh` renders a project with the default answers and checks it: the workflows are valid and call the shared ones correctly, the hook tests and `npm run check` pass, and the pre-commit hook formats staged files. CI runs it on every push.
+`scripts/test-template.sh` renders a project with the default answers and checks it: the workflows are valid and call the shared ones correctly (a caller of `dependabot-after-ci.yml` too), the hook tests and `npm run check` pass, and the pre-commit hook formats staged files. CI runs it on every push.
