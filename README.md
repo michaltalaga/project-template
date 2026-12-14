@@ -1,0 +1,34 @@
+# project-template
+
+The working rules, Claude Code hooks and GitHub workflows that every project of Michal's shares, as a [Copier](https://copier.readthedocs.io) template. It holds only what is generic; anything tied to one project or one platform lives in that project or in a template layered on top.
+
+## Use
+
+```sh
+uvx copier copy gh:michaltalaga/project-template my-project   # new project
+uvx copier update                                             # in a project: pull in this template's changes
+```
+
+Copier asks for the project's name, the owner's name and language, the app's folder and the Node version, and keeps the answers in the project's `.copier-answers.yml`. The project's README lists the one-time GitHub setup.
+
+## What a project gets
+
+- Rules for Claude in `CLAUDE.md`: how we work, clean code, the provider model, hooks and events, tests and docs.
+- Shared memory in `docs/memory.md`, and a Claude Code hook that blocks Claude's machine-local memory so notes land there.
+- A Claude Code hook that formats (Prettier) and lint-fixes (oxlint) every file Claude edits in the app, and a pre-commit hook that does the same.
+- CI that runs the full check on every push to `main`.
+- Dependabot, whose PRs merge when the check passes; when it fails, Claude tries to fix the PR.
+- A weekly docs cleanup by Claude, as one PR for the owner to review.
+
+## How changes reach projects
+
+- **Workflows.** A project's workflows only call the shared workflows in `.github/workflows/` here, at `@main`. A change here reaches every project at once, so a shared workflow must stay compatible with the callers projects already have.
+- **Everything else** is copied into the project, and `uvx copier update` merges later changes into it. The project's `README.md` and the app's `package.json` belong to the project after the first copy, and updates leave them alone.
+
+## Layering
+
+A template for one kind of project, such as a Cloudflare game, is a separate Copier template applied to the same project after this one, with its own answers file (`_answers_file` in its `copier.yml`), so each can be updated on its own. It adds its own files and puts its rules for Claude in `.claude/rules/`, which Claude Code loads like `CLAUDE.md`.
+
+## Test
+
+`scripts/test-template.sh` renders a project with the default answers and checks it: the workflows are valid and call the shared ones correctly, the hook tests and `npm run check` pass, and the pre-commit hook formats staged files. CI runs it on every push.
