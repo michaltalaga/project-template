@@ -22,6 +22,10 @@ Formatting is automatic: a Claude Code hook formats (Prettier) and lint-fixes (o
 
 Follow SOLID, especially dependency inversion (depend on interfaces, not concrete classes) and open/closed (add behaviour with new code, such as a new provider or hook, rather than by editing working code). Keep it simple (KISS): pick the plainest design that does the job. Don't build features nobody needs yet (YAGNI); this doesn't cover the provider model below, which is a deliberate choice.
 
+## TypeScript only
+
+Write all code in TypeScript: the app, its tests and configs, Claude Code hooks and CI scripts. No JavaScript files (`.js`, `.mjs`, `.cjs`). Node runs `.ts` files directly by stripping the types, so use only erasable syntax (no enums, namespaces or parameter properties) and import other files by their `.ts` name. `{{ app_dir }}/tsconfig.json` type-checks every `.ts` file in the project as part of `npm run check`.
+
 ## Provider model: depend on abstractions
 
 The project will grow in many directions, so the provider model is the default. Define every concept and every subsystem first as an interface. Each concrete implementation is a *provider* of that interface. All other code talks only to the interface.
@@ -62,7 +66,7 @@ Nothing is done until it is tested. Every change is covered by tests in the same
 - **Test behaviour, not data.** Assert what happened, what didn't happen, and in what order: the state that changed, the events raised, the command refused. Don't assert exact message strings or exception messages; asserting the error's type or the refusal's kind is fine. The exception is user-facing text that is itself the feature, checked in E2E tests. Fewer tests that each check real logic beat many that pin wording.
 - An architecture test checks that dependencies point inward; keep it passing.
 - Coverage thresholds are set in the test config; don't lower them.
-- Run the full check (`cd {{ app_dir }} && npm run check`) before you call work finished. After changing a hook in `.claude/hooks/` or a script in `.github/scripts/`, also run `node --test ".claude/hooks/*.test.mjs"` (and `".github/scripts/*.test.mjs"` when there are any).
+- Run the full check (`cd {{ app_dir }} && npm run check`) before you call work finished. After changing a hook in `.claude/hooks/` or a script in `.github/scripts/`, also run `node --test ".claude/hooks/*.test.ts"` (and `".github/scripts/*.test.ts"` when there are any).
 
 ## Documentation
 

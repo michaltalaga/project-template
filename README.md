@@ -13,7 +13,7 @@ Copier asks for the project's name, the owner's name and language, the app's fol
 
 ## What a project gets
 
-- Rules for Claude in `CLAUDE.md`: how we work, clean code, the provider model, hooks and events, tests and docs.
+- Rules for Claude in `CLAUDE.md`: how we work, clean code, TypeScript only, the provider model, hooks and events, tests and docs.
 - Shared memory in `docs/memory.md`, and a Claude Code hook that blocks Claude's machine-local memory so notes land there.
 - A Claude Code hook that formats (Prettier) and lint-fixes (oxlint) every file Claude edits in the app, and a pre-commit hook that does the same.
 - CI that runs the full check on every push to `main`.

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Renders the template with its default answers into a temporary folder and checks that the new
 # project works: its workflows are valid and call the shared ones with the right inputs, its hook
-# tests and `npm run check` pass, and its pre-commit hook formats staged files.
+# tests and `npm run check` pass, its pre-commit hook formats staged files, and neither it nor the
+# template holds a JavaScript file.
 # Needs node, npm, git, uv and shellcheck.
 set -euo pipefail
 
@@ -30,7 +31,7 @@ git -C "$PROJECT" init --quiet --initial-branch main
 (cd "$APP" && npm install --no-audit --no-fund --loglevel error)
 
 step "Hook tests"
-(cd "$PROJECT" && node --test .claude/hooks/*.test.mjs)
+(cd "$PROJECT" && node --test .claude/hooks/*.test.ts)
 
 step "npm run check"
 (cd "$APP" && npm run check)
@@ -42,5 +43,9 @@ git -C "$PROJECT" add --all
 git -C "$PROJECT" -c user.name=test -c user.email=test@example.com commit --quiet -m "Template test"
 formatted=$(git -C "$PROJECT" show HEAD:app/src/messy.ts)
 [ "$formatted" = "export const a = { b: 1, c: 2 };" ] || { echo "Not formatted: $formatted"; exit 1; }
+
+step "No JavaScript files, in the template or the project"
+js=$( (git -C "$ROOT" ls-files; git -C "$PROJECT" ls-files) | grep -E '\.(js|mjs|cjs)(\.jinja)?$' || true)
+[ -z "$js" ] || { echo "JavaScript files: $js"; exit 1; }
 
 step "All passed"
