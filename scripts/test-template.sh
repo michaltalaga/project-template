@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Renders the template with its default answers into a temporary folder and checks that the new
 # project works: its workflows are valid and call the shared ones with the right inputs, its hook
-# tests and `npm run check` pass, its pre-commit hook formats staged files, and neither it nor the
-# template holds a JavaScript file.
+# tests and `npm run check` pass, its pre-commit hook formats staged files, lint tells node:test calls
+# from forgotten awaits, and neither it nor the template holds a JavaScript file.
 # Needs node, npm, git, uv and shellcheck.
 set -euo pipefail
 
@@ -43,6 +43,28 @@ git -C "$PROJECT" add --all
 git -C "$PROJECT" -c user.name=test -c user.email=test@example.com commit --quiet -m "Template test"
 formatted=$(git -C "$PROJECT" show HEAD:app/src/messy.ts)
 [ "$formatted" = "export const a = { b: 1, c: 2 };" ] || { echo "Not formatted: $formatted"; exit 1; }
+
+step "Lint lets node:test calls float, but not a forgotten await"
+LINT_DIR="$APP/lint-test"
+mkdir -p "$LINT_DIR"
+cat > "$LINT_DIR/safe.test.ts" <<'TS'
+import test, { describe } from "node:test";
+describe("group", () => {
+  test("case", () => {});
+  test.skip("skipped", () => {});
+});
+TS
+cat > "$LINT_DIR/unsafe.test.ts" <<'TS'
+import assert from "node:assert/strict";
+import { test } from "node:test";
+test("forgets to await", () => {
+  assert.rejects(Promise.reject(new Error("no")));
+});
+TS
+(cd "$APP" && node_modules/.bin/oxlint lint-test/safe.test.ts) || { echo "node:test calls were flagged"; exit 1; }
+unsafe=$(cd "$APP" && node_modules/.bin/oxlint lint-test/unsafe.test.ts || true)
+grep -q no-floating-promises <<< "$unsafe" || { echo "A forgotten await was not flagged"; exit 1; }
+rm -rf "$LINT_DIR"
 
 step "No JavaScript files, in the template or the project"
 js=$( (git -C "$ROOT" ls-files; git -C "$PROJECT" ls-files) | grep -E '\.(js|mjs|cjs)(\.jinja)?$' || true)
