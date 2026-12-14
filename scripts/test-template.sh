@@ -2,7 +2,7 @@
 # Renders the template with its default answers into a temporary folder and checks that the new
 # project works: its workflows are valid and call the shared ones with the right inputs, its hook
 # tests and `npm run check` pass, and its pre-commit hook formats staged files.
-# Needs node, npm, git and uv.
+# Needs node, npm, git, uv and shellcheck.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

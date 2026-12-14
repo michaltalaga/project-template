@@ -148,6 +148,7 @@ jobs:
             echo "$summary"
             if [ -s "$REVERTED" ]; then
               printf '\n### Edits dropped\n\nThe cleanup may only edit docs, so these changes were thrown away:\n\n'
+              # shellcheck disable=SC2016 # the backticks are markdown, not a command
               sed 's/.*/- `&`/' "$REVERTED"
             fi
             printf '\n---\n_Weekly docs cleanup by Claude Code ([run](%s))._\n' "$RUN_URL"
