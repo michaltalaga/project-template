@@ -1,0 +1,162 @@
+# Shared: weekly docs cleanup. Claude trims and reorganises a project's
+# markdown docs; this workflow keeps only the edits it may make, then opens one
+# PR for the owner to review. Claude itself can't commit or push.
+# The project's caller sets the schedule and passes CLAUDE_CODE_OAUTH_TOKEN.
+name: Docs cleanup
+
+on:
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Skip while the last cleanup PR waits for review, and when no .md file
+      # changed since the project's last successful run.
+      - name: Anything to clean up?
+        id: gate
+        run: |
+          skip() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
+            --jq '[.[] | select(.head.ref | startswith("docs-cleanup/"))] | length')
+          [ "$open" = 0 ] || skip "Skipped: a docs cleanup PR is still open."
+          # In a shared workflow, GITHUB_WORKFLOW_REF names the project's caller.
+          caller=$(basename "${GITHUB_WORKFLOW_REF%%@*}")
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$caller/runs?status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // empty')
+          if [ -n "$last" ] && git diff --quiet "$last" HEAD -- '*.md' 2>/dev/null; then
+            skip "Skipped: no docs changed since the last run ($last)."
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - if: steps.gate.outputs.run == 'true'
+        name: Claude cleans up the docs
+        id: claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          display_report: true
+          claude_args: |
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git ls-files:*),Bash(git log:*),Bash(git diff:*),Bash(git status:*),Bash(git mv:*),Bash(git rm:*),Bash(mkdir:*),Bash(ls:*)"
+            --json-schema '{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"]}'
+          prompt: |
+            # Clean up the docs
+
+            You run in GitHub Actions once a week. Keep the repository's markdown docs short, current and in one place. You only edit files: the workflow commits your edits and opens one pull request, and the repository's owner reviews it before anything reaches `main`. Follow `CLAUDE.md`, especially its "Documentation" section: docs say only what the code can't.
+
+            ## Scope
+
+            - **Edit:** every tracked `.md` file (`git ls-files '*.md'`), including `docs/memory.md`.
+            - **Never edit, move or delete:** any `CLAUDE.md`, and anything under `prompts/`, `.claude/` or `.github/`. When one of them is outdated, duplicated or contradicts the code, flag it in your summary instead.
+            - Change no other kind of file. The workflow throws away every edit outside this scope.
+
+            ## What to do
+
+            1. **Remove what restates the code:** file lists, function signatures, step-by-step logic, settings copied from config files.
+            2. **Remove what no longer matches the code.** Check the code before you remove anything. Design docs describe the product as planned: something not built yet is not outdated. Remove a plan only when the code or a later decision contradicts it. When unsure, keep it and flag it.
+            3. **Merge duplicates** so each topic lives in one place, and link to it from the others.
+            4. **Organise:** give the docs a clear structure under `docs/` (`README.md` stays at the root). Move files with `git mv`, then fix every link to a moved file or removed section.
+            5. **`docs/memory.md`:** keep one line per entry. Drop entries that are outdated or already said in another doc, `CLAUDE.md`, `.claude/rules/` or the code; merge entries that say the same thing.
+            6. **Keep** intent, high-level design, decisions and the reasons for them.
+
+            Don't add new content and don't reword text that is fine. If nothing needs to change, change nothing.
+
+            ## Summary
+
+            Return `summary`: markdown for the pull request description, in plain English, one line per item:
+
+            - **Removed:** what, from which file, and why.
+            - **Merged or moved:** what went where.
+            - **Flagged:** problems in files you may not edit, or things you were unsure about.
+
+            Leave out a heading that has no items. If you changed nothing, say so in one line.
+
+      - if: steps.gate.outputs.run == 'true'
+        name: Keep only the edits the cleanup may make
+        id: scope
+        run: |
+          # Stages every change, then reverts each one the docs cleanup may not
+          # make: anything that is not a .md file, and the instruction files
+          # Claude may only flag. Lists each reverted path.
+          is_allowed() {
+            case "$1" in
+              CLAUDE.md | */CLAUDE.md | prompts/* | .claude/* | .github/*) return 1 ;;
+              *.md) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          revert() {
+            if git cat-file -e "HEAD:$1" 2>/dev/null; then
+              git checkout HEAD -- "$1"
+            else
+              git rm --cached --quiet -- "$1"
+              rm -f -- "$1"
+            fi
+          }
+          git add --all
+          reverted="$RUNNER_TEMP/reverted.txt"
+          : > "$reverted"
+          git diff --cached --name-only --no-renames -z | while IFS= read -r -d '' path; do
+            if ! is_allowed "$path"; then
+              revert "$path"
+              echo "$path" >> "$reverted"
+            fi
+          done
+          echo "reverted=$reverted" >> "$GITHUB_OUTPUT"
+
+      - if: steps.gate.outputs.run == 'true'
+        name: Open the pull request
+        env:
+          CLAUDE_OUTPUT: ${{ steps.claude.outputs.structured_output }}
+          REVERTED: ${{ steps.scope.outputs.reverted }}
+          REVIEWER: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          summary=$(jq -rn --arg out "$CLAUDE_OUTPUT" '($out | fromjson? // {}) | .summary // "Claude gave no summary."')
+          if git diff --cached --quiet; then
+            printf 'Nothing to clean up.\n\n%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          branch="docs-cleanup/$(date -u +%Y-%m-%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -q -c "$branch"
+          git commit -q -m "Clean up the docs" -m "Weekly docs cleanup by Claude, from project-template's shared workflow."
+          git push -q origin "$branch"
+
+          body="$RUNNER_TEMP/pr-body.md"
+          {
+            echo "$summary"
+            if [ -s "$REVERTED" ]; then
+              printf '\n### Edits dropped\n\nThe cleanup may only edit docs, so these changes were thrown away:\n\n'
+              sed 's/.*/- `&`/' "$REVERTED"
+            fi
+            printf '\n---\n_Weekly docs cleanup by Claude Code ([run](%s))._\n' "$RUN_URL"
+          } > "$body"
+
+          if ! number=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="Docs cleanup $(date -u +%Y-%m-%d)" \
+              -f head="$branch" -f base=main -F body=@"$body" --jq .number); then
+            echo "Couldn't open the PR. Turn on Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests', or open it by hand: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$number/requested_reviewers" -f "reviewers[]=$REVIEWER" --silent || true
+          echo "Opened PR #$number." >> "$GITHUB_STEP_SUMMARY"

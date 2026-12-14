@@ -1,0 +1,25 @@
+# Dependabot PRs only: project-template's shared check, then a merge into main
+# when it passes. When it fails, fix-dependabot.yml hands the PR to Claude.
+# Any other PR is skipped entirely.
+name: Dependabot check
+
+on:
+  pull_request:
+
+concurrency:
+  group: dependabot-check-{% raw %}${{ github.event.pull_request.number }}{% endraw %}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  dependabot:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    uses: michaltalaga/project-template/.github/workflows/dependabot-check.yml@main
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    with:
+      app-dir: {{ app_dir }}

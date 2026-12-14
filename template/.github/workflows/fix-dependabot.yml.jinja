@@ -1,0 +1,29 @@
+# Runs Claude Code once when "Dependabot check" fails its tests on a Dependabot
+# PR, through project-template's shared workflow, which also holds the security
+# checks. Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
+name: Fix Dependabot PR
+
+on:
+  workflow_run:
+    workflows: ["Dependabot check"]
+    types: [completed]
+
+concurrency:
+  group: fix-dependabot-{% raw %}${{ github.event.workflow_run.head_branch }}{% endraw %}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  fix:
+    uses: michaltalaga/project-template/.github/workflows/fix-dependabot.yml@main
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: {% raw %}${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}{% endraw %}
+    with:
+      app-dir: {{ app_dir }}

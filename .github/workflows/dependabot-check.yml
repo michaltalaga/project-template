@@ -1,0 +1,45 @@
+# Shared: checks a Dependabot PR and merges it into main when the check passes.
+# When the check fails, fix-dependabot.yml hands the PR to Claude.
+# The project's caller runs this for Dependabot PRs only.
+name: Dependabot check
+
+on:
+  workflow_call:
+    inputs:
+      app-dir:
+        description: Folder that holds the app's package.json
+        type: string
+        required: true
+      ci-workflow:
+        description: The project's workflow that tests main, started after the merge
+        type: string
+        default: ci.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: michaltalaga/project-template/.github/workflows/check.yml@main
+    with:
+      app-dir: ${{ inputs.app-dir }}
+
+  merge:
+    name: Merge
+    needs: check
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Merge into main
+        run: gh pr merge "${{ github.event.pull_request.html_url }}" --squash --delete-branch
+      # A merge made with the run's own token starts no workflow, so the
+      # project's CI is started here to test main.
+      - name: Start CI on main
+        run: gh workflow run "${{ inputs.ci-workflow }}" --ref main --repo "${{ github.repository }}"

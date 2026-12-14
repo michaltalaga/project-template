@@ -1,0 +1,33 @@
+# Shared: the full check of a project. Projects call it from their CI and their
+# Dependabot check, at @main, so a change here reaches every project at once.
+name: Check
+
+on:
+  workflow_call:
+    inputs:
+      app-dir:
+        description: Folder that holds the app's package.json
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # fix-dependabot.yml finds this job by its name.
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: michaltalaga/project-template/.github/actions/setup-node-app@main
+        with:
+          app-dir: ${{ inputs.app-dir }}
+      - name: Hook and script tests
+        run: |
+          mapfile -t tests < <(git ls-files '.claude/hooks/*.test.mjs' '.github/scripts/*.test.mjs')
+          if [ "${#tests[@]}" -gt 0 ]; then node --test "${tests[@]}"; fi
+      - name: Full check
+        working-directory: ${{ inputs.app-dir }}
+        run: npm run check

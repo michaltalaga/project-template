@@ -1,0 +1,17 @@
+# Tests every push to main with project-template's shared check.
+# By hand: Actions > CI > Run workflow, on main.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: michaltalaga/project-template/.github/workflows/check.yml@main
+    with:
+      app-dir: {{ app_dir }}

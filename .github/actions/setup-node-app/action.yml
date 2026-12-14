@@ -1,0 +1,22 @@
+name: Set up the Node app
+description: Node from the app's .nvmrc, its npm packages, and Playwright's Chromium when the app uses Playwright
+inputs:
+  app-dir:
+    description: Folder that holds the app's package.json
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version-file: ${{ inputs.app-dir }}/.nvmrc
+        cache: npm
+        cache-dependency-path: ${{ inputs.app-dir }}/package-lock.json
+    - name: Install dependencies
+      shell: bash
+      working-directory: ${{ inputs.app-dir }}
+      run: npm ci
+    - name: Install Playwright browser
+      shell: bash
+      working-directory: ${{ inputs.app-dir }}
+      run: if [ -e node_modules/.bin/playwright ]; then npx playwright install --with-deps chromium; fi
