@@ -17,7 +17,7 @@ Copier asks for the project's name, the owner's name, the app's folder and the N
 - Shared memory in `docs/memory.md`, and a Claude Code hook that blocks Claude's machine-local memory so notes land there.
 - A Claude Code hook that formats (dprint, with no line length limit) and lint-fixes (oxlint) every file Claude edits in the app, and a pre-commit hook that does the same.
 - CI that runs the full check on every push to `main`.
-- Dependabot, whose PRs merge when the check passes; when it fails, Claude tries to fix the PR.
+- Dependabot, for versions at least a week old, whose PRs merge when the check passes; when it fails, Claude tries to fix the PR.
 - A weekly docs cleanup by Claude, as one PR for the owner to review.
 
 ## How changes reach projects

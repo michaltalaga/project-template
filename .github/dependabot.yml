@@ -1,6 +1,9 @@
 version: 2
+# Each update waits until its version is a week old (cooldown), as in the projects' own dependabot.yml.
 updates:
   - package-ecosystem: github-actions
     directories: ["/", "/.github/actions/setup-node-app"]
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
