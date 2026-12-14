@@ -1,0 +1,26 @@
+{
+  "name": "{{ project_slug }}",
+  "private": true,
+  "version": "0.1.0",
+  "description": {{ project_description | tojson }},
+  "type": "module",
+  "scripts": {
+    "lint": "oxlint --no-error-on-unmatched-pattern",
+    "format": "prettier --write . && oxlint --fix",
+    "check": "npm run lint",
+    "prepare": "cd .. && husky {{ app_dir }}/.husky"
+  },
+  "devDependencies": {
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.0",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "prettier": "3.10.3"
+  },
+  "lint-staged": {
+    "*": [
+      "oxlint --fix --no-error-on-unmatched-pattern",
+      "prettier --write --ignore-unknown"
+    ]
+  }
+}
