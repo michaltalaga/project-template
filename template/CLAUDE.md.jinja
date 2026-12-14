@@ -65,8 +65,8 @@ Nothing is done until it is tested. Every change is covered by tests in the same
 - **Click through the interface.** E2E tests drive the UI the way a user does: click every button, fill every form, walk every screen of the flow, and check that each step works and shows the right result.
 - **Check that it looks right.** For every screen you add or change, take screenshots and look at them yourself. Layout must be tidy: nothing overlapping, cut off, misaligned or unreadable. Keep screenshot comparisons in the E2E suite so visual breakage is caught later.
 - **Test behaviour, not data.** Assert what happened, what didn't happen, and in what order: the state that changed, the events raised, the action refused. Don't assert exact message strings or exception messages; asserting the error's type or the refusal's kind is fine. The exception is user-facing text that is itself the feature, checked in E2E tests. Fewer tests that each check real logic beat many that pin wording.
-- An architecture test checks that dependencies point inward; keep it passing.
-- Coverage thresholds are set in the test config; don't lower them.
+- When the code gets its first layers, add an architecture test that checks that dependencies point inward, and keep it passing.
+- When you add the unit test config, set coverage thresholds in it, and never lower them.
 - Run the full check (`cd {{ app_dir }} && npm run check`) before you call work finished. After changing a hook in `.claude/hooks/` or a script in `.github/scripts/`, also run `node --test ".claude/hooks/*.test.ts"` (and `".github/scripts/*.test.ts"` when there are any).
 
 ## Documentation
