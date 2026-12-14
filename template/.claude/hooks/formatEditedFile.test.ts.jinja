@@ -38,6 +38,14 @@ test("formats a TypeScript file edited in {{ app_dir }}/", () => {
   assert.equal(readFileSync(file, "utf8"), "export const a = { b: 1, c: 2 };\n");
 });
 
+test("keeps long lines whole and line breaks where they were written", () => {
+  const items = Array.from({ length: 30 }, (_, index) => `"item ${index}"`).join(", ");
+  const source = `export const long = [${items}];\nexport const kept = [\n  "first",\n  "second",\n];\n`;
+  const file = scratchFile(SCRATCH_IN_APP, "lines.ts", source);
+  runHook("Edit", file);
+  assert.equal(readFileSync(file, "utf8"), source);
+});
+
 test("formats a stylesheet written in {{ app_dir }}/", () => {
   const file = scratchFile(SCRATCH_IN_APP, "messy.css", "a{color:red}\n");
   runHook("Write", file);

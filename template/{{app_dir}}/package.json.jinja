@@ -6,24 +6,29 @@
   "type": "module",
   "scripts": {
     "lint": "oxlint --no-error-on-unmatched-pattern",
-    "format": "prettier --write . && oxlint --fix",
+    "format": "dprint fmt && oxlint --fix",
     "typecheck": "tsc",
     "check": "npm run lint && npm run typecheck",
     "prepare": "cd .. && husky {{ app_dir }}/.husky"
   },
   "devDependencies": {
+    "@dprint/json": "0.28.3",
+    "@dprint/markdown": "0.31.1",
+    "@dprint/typescript": "0.104.2",
     "@types/node": "^26.6.12",
+    "dprint": "0.67.1",
+    "dprint-plugin-malva": "0.16.2",
+    "dprint-plugin-markup": "0.28.0",
     "husky": "^9.1.7",
     "lint-staged": "^17.7.0",
     "oxlint": "^1.98.0",
     "oxlint-tsgolint": "^7.0.2009",
-    "prettier": "3.10.3",
     "typescript": "^7.0.2"
   },
   "lint-staged": {
     "*": [
       "oxlint --fix --no-error-on-unmatched-pattern",
-      "prettier --write --ignore-unknown"
+      "dprint fmt --allow-no-files"
     ]
   }
 }

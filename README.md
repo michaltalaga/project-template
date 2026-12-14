@@ -15,7 +15,7 @@ Copier asks for the project's name, the owner's name and language, the app's fol
 
 - Rules for Claude in `CLAUDE.md`: how we work, clean code, TypeScript only, the provider model, hooks and events, tests and docs.
 - Shared memory in `docs/memory.md`, and a Claude Code hook that blocks Claude's machine-local memory so notes land there.
-- A Claude Code hook that formats (Prettier) and lint-fixes (oxlint) every file Claude edits in the app, and a pre-commit hook that does the same.
+- A Claude Code hook that formats (dprint, with no line length limit) and lint-fixes (oxlint) every file Claude edits in the app, and a pre-commit hook that does the same.
 - CI that runs the full check on every push to `main`.
 - Dependabot, whose PRs merge when the check passes; when it fails, Claude tries to fix the PR.
 - A weekly docs cleanup by Claude, as one PR for the owner to review.
