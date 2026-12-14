@@ -7,15 +7,18 @@
   "scripts": {
     "lint": "oxlint --no-error-on-unmatched-pattern",
     "format": "prettier --write . && oxlint --fix",
-    "check": "npm run lint",
+    "typecheck": "tsc",
+    "check": "npm run lint && npm run typecheck",
     "prepare": "cd .. && husky {{ app_dir }}/.husky"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "husky": "^9.1.7",
     "lint-staged": "^17.7.0",
     "oxlint": "^1.98.0",
     "oxlint-tsgolint": "^7.0.2009",
-    "prettier": "3.10.3"
+    "prettier": "3.10.3",
+    "typescript": "^7.0.2"
   },
   "lint-staged": {
     "*": [
