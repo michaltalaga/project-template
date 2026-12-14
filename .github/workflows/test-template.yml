@@ -1,0 +1,28 @@
+# Tests this template: renders a project from it and checks that project
+# (scripts/test-template.sh). The shared workflows next to this file run only
+# when a project calls them.
+name: Test template
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Render and check a project
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: current
+      - name: Install uv
+        run: pipx install uv
+      - name: Render and check
+        run: scripts/test-template.sh
