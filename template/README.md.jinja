@@ -1,0 +1,22 @@
+# {{ project_name }}
+{% if project_description %}
+{{ project_description }}
+{% endif %}
+## Start
+
+```sh
+cd {{ app_dir }}
+npm install          # also installs the pre-commit hook
+npm run check        # everything CI runs
+```
+
+Commit `{{ app_dir }}/package-lock.json`: CI installs from it.
+
+## One-time GitHub setup
+
+- Actions secret `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`. Claude uses it to fix failing Dependabot PRs and for the weekly docs cleanup.
+- Settings > Actions > General: turn on "Allow GitHub Actions to create and approve pull requests", so the docs cleanup can open its PR.
+
+## Template
+
+Made from [project-template](https://github.com/michaltalaga/project-template). Pull in its changes with `uvx copier update`.

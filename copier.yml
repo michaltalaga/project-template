@@ -1,0 +1,47 @@
+# Copier template: the working rules, Claude Code hooks and GitHub workflows every project shares.
+# New project:      uvx copier copy gh:michaltalaga/project-template <folder>
+# Pull in changes:  uvx copier update   (in the project)
+_min_copier_version: "9.0"
+_subdirectory: template
+
+# Files the project owns after the first copy: an update never touches them again.
+_skip_if_exists:
+  - README.md
+  - "{{ app_dir }}/package.json"
+
+project_name:
+  type: str
+  help: Project name, as people write it (e.g. Looting Hell)
+  validator: "{% if not project_name.strip() %}Give the project a name.{% endif %}"
+
+project_slug:
+  type: str
+  help: Short name for package.json and folders
+  default: "{{ project_name | lower | replace(' ', '-') }}"
+  validator: "{% if not (project_slug | regex_search('^[a-z0-9][a-z0-9._-]*$')) %}Use lowercase letters, digits, dots, dashes or underscores.{% endif %}"
+
+project_description:
+  type: str
+  help: One sentence on what the project is
+  default: ""
+
+owner_name:
+  type: str
+  help: Owner's first name, as the rules mention them
+  default: Michal
+
+owner_language:
+  type: str
+  help: Language the owner writes in (Claude always replies in English)
+  default: Polish
+
+app_dir:
+  type: str
+  help: Folder that holds the Node app (package.json, tests, lint and format settings)
+  default: app
+  validator: "{% if not (app_dir | regex_search('^[A-Za-z0-9._-]+$')) %}Give one folder name, without slashes.{% endif %}"
+
+node_version:
+  type: str
+  help: Node major version (always the latest release)
+  default: "26"
