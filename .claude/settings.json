@@ -9,7 +9,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PROJECT_DIR}/template/.claude/hooks/blockLocalMemory.mjs"]
+            "args": ["${CLAUDE_PROJECT_DIR}/template/.claude/hooks/blockLocalMemory.ts"]
           }
         ]
       }

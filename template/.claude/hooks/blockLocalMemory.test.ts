@@ -1,4 +1,4 @@
-// Run with: node --test ".claude/hooks/*.test.mjs"
+// Run with: node --test ".claude/hooks/*.test.ts"
 import { spawnSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const HOOK = join(import.meta.dirname, "blockLocalMemory.mjs");
+const HOOK = join(import.meta.dirname, "blockLocalMemory.ts");
 const CONFIG_DIR = mkdtempSync(join(tmpdir(), "claude-config-"));
 
-function runHook(toolName, toolInput) {
+function runHook(toolName: string, toolInput: Record<string, string>): string {
   const result = spawnSync(process.execPath, [HOOK], {
     input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: toolName, tool_input: toolInput }),
     env: { ...process.env, CLAUDE_CONFIG_DIR: CONFIG_DIR },
@@ -19,7 +19,7 @@ function runHook(toolName, toolInput) {
   return result.stdout ? JSON.parse(result.stdout).hookSpecificOutput.permissionDecision : "no decision";
 }
 
-const memoryFile = (name) => join(CONFIG_DIR, "projects", "-home-me-project", "memory", name);
+const memoryFile = (name: string): string => join(CONFIG_DIR, "projects", "-home-me-project", "memory", name);
 
 test("refuses writing a note into the local memory folder", () => {
   assert.equal(runHook("Write", { file_path: memoryFile("user_prefs.md"), content: "x" }), "deny");

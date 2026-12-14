@@ -9,7 +9,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/blockLocalMemory.mjs"]
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/blockLocalMemory.ts"]
           }
         ]
       }
@@ -21,7 +21,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/formatEditedFile.mjs"]
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/formatEditedFile.ts"]
           }
         ]
       }

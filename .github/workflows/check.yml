@@ -26,7 +26,7 @@ jobs:
           app-dir: ${{ inputs.app-dir }}
       - name: Hook and script tests
         run: |
-          mapfile -t tests < <(git ls-files '.claude/hooks/*.test.mjs' '.github/scripts/*.test.mjs')
+          mapfile -t tests < <(git ls-files '.claude/hooks/*.test.ts' '.github/scripts/*.test.ts')
           if [ "${#tests[@]}" -gt 0 ]; then node --test "${tests[@]}"; fi
       - name: Full check
         working-directory: ${{ inputs.app-dir }}
