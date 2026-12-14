@@ -30,11 +30,6 @@ owner_name:
   help: Owner's first name, as the rules mention them
   default: Michal
 
-owner_language:
-  type: str
-  help: Language the owner writes in (Claude always replies in English)
-  default: Polish
-
 app_dir:
   type: str
   help: Folder that holds the Node app (package.json, tests, lint and format settings)

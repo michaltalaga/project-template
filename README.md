@@ -9,7 +9,7 @@ uvx copier copy gh:michaltalaga/project-template my-project   # new project
 uvx copier update                                             # in a project: pull in this template's changes
 ```
 
-Copier asks for the project's name, the owner's name and language, the app's folder and the Node version, and keeps the answers in the project's `.copier-answers.yml`. The project's README lists the one-time GitHub setup.
+Copier asks for the project's name, the owner's name, the app's folder and the Node version, and keeps the answers in the project's `.copier-answers.yml`. The project's README lists the one-time GitHub setup.
 
 ## What a project gets
 
