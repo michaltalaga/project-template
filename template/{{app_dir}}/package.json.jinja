@@ -9,7 +9,7 @@
     "format": "dprint fmt && oxlint --fix",
     "typecheck": "tsc",
     "check": "npm run lint && npm run typecheck",
-    "prepare": "cd .. && husky {{ app_dir }}/.husky"
+    "prepare": "{% if app_path %}cd .. && husky {{ app_dir }}/.husky{% else %}husky{% endif %}"
   },
   "devDependencies": {
     "@dprint/json": "0.28.3",

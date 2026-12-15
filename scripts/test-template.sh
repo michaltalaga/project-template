@@ -1,22 +1,37 @@
 #!/usr/bin/env bash
-# Renders the template with its default answers into a temporary folder and checks that the new
-# project works: its workflows are valid and call the shared ones with the right inputs, its hook
+# Renders the template into temporary folders and checks that each new project works: once with
+# the default answers, and once with the app at the repository's root and a CI of the project's own.
+# Each time: its workflows are valid and call the shared ones with the right inputs, its hook
 # tests and `npm run check` pass, its cloud environment setup runs every piece in order and goes on after
-# a failure, its pre-commit hook formats staged files, lint tells node:test calls
-# from forgotten awaits, and neither it nor the template holds a JavaScript file.
+# a failure, its pre-commit hook formats staged files, and copying the template again leaves the
+# app's package.json alone. With the defaults, also: lint tells node:test calls from forgotten awaits,
+# and neither the project nor the template holds a JavaScript file.
 # Needs node, npm, git, uv and shellcheck.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
-PROJECT="$WORK/project"
-APP="$PROJECT/app"
+WORK_ALL=$(mktemp -d)
+trap 'rm -rf "$WORK_ALL"' EXIT
 
-step() { printf '\n== %s\n' "$1"; }
+step() { printf '\n== %s: %s\n' "$VARIANT" "$1"; }
+
+# check_project <variant> <app_dir> <own_ci>. Its body keeps no indent, so the heredocs in it stay as they are.
+check_project() {
+VARIANT=$1
+local app_dir=$2 own_ci=$3
+WORK="$WORK_ALL/$VARIANT"
+PROJECT="$WORK/project"
+if [ "$app_dir" = . ]; then APP="$PROJECT"; APP_PATH=""; else APP="$PROJECT/$app_dir"; APP_PATH="$app_dir/"; fi
+ANSWERS=(--data project_name="Template Test" --data app_dir="$app_dir" --data own_ci="$own_ci")
 
 step "Render the template"
-uvx copier copy --quiet --defaults --vcs-ref HEAD --data project_name="Template Test" "$ROOT" "$PROJECT"
+uvx copier copy --quiet --defaults --vcs-ref HEAD "${ANSWERS[@]}" "$ROOT" "$PROJECT"
+
+step "The template's CI and Dependabot files come only to a project without its own CI"
+for file in .github/workflows/ci.yml .github/workflows/dependabot-check.yml .github/workflows/fix-dependabot.yml .github/dependabot.yml; do
+  if [ "$own_ci" = true ] && [ -e "$PROJECT/$file" ]; then echo "A project with its own CI got $file"; exit 1; fi
+  if [ "$own_ci" = false ] && [ ! -e "$PROJECT/$file" ]; then echo "A project without its own CI has no $file"; exit 1; fi
+done
 
 step "Lint the workflows, with the shared ones wired in locally"
 LINT="$WORK/lint/.github/workflows"
@@ -89,8 +104,17 @@ mkdir -p "$APP/src"
 printf 'export const a = {b:1,   c:2}\n' > "$APP/src/messy.ts"
 git -C "$PROJECT" add --all
 git -C "$PROJECT" -c user.name=test -c user.email=test@example.com commit --quiet -m "Template test"
-formatted=$(git -C "$PROJECT" show HEAD:app/src/messy.ts)
+formatted=$(git -C "$PROJECT" show "HEAD:${APP_PATH}src/messy.ts")
 [ "$formatted" = "export const a = { b: 1, c: 2 };" ] || { echo "Not formatted: $formatted"; exit 1; }
+
+step "Copying the template again leaves the app's package.json alone"
+sed -i 's/"private": true,/"private": true,\n  "ownedByTheProject": true,/' "$APP/package.json"
+uvx copier copy --quiet --defaults --overwrite --vcs-ref HEAD "${ANSWERS[@]}" "$ROOT" "$PROJECT"
+grep -q '"ownedByTheProject": true' "$APP/package.json" || { echo "Copying the template again replaced the app's package.json"; exit 1; }
+}
+
+check_project root-app-own-ci . true
+check_project default app false
 
 step "Lint lets node:test calls float, but not a forgotten await"
 LINT_DIR="$APP/lint-test"
@@ -118,4 +142,5 @@ step "No JavaScript files, in the template or the project"
 js=$( (git -C "$ROOT" ls-files; git -C "$PROJECT" ls-files) | grep -E '\.(js|mjs|cjs)(\.jinja)?$' || true)
 [ -z "$js" ] || { echo "JavaScript files: $js"; exit 1; }
 
+VARIANT=all
 step "All passed"

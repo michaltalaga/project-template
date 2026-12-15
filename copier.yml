@@ -7,7 +7,7 @@ _subdirectory: template
 # Files the project owns after the first copy: an update never touches them again.
 _skip_if_exists:
   - README.md
-  - "{{ app_dir }}/package.json"
+  - "{{ app_path }}package.json"
 
 project_name:
   type: str
@@ -32,9 +32,25 @@ owner_name:
 
 app_dir:
   type: str
-  help: Folder that holds the Node app (package.json, tests, lint and format settings)
+  help: Folder that holds the Node app (package.json, tests, lint and format settings), or . for the repository's root
   default: app
-  validator: "{% if not (app_dir | regex_search('^[A-Za-z0-9._-]+$')) %}Give one folder name, without slashes.{% endif %}"
+  validator: "{% if not (app_dir | regex_search('^[A-Za-z0-9._-]+$')) or app_dir == '..' %}Give one folder name, without slashes, or . for the root.{% endif %}"
+
+# Not asked: the app's folder as a path prefix ("app/", or "" at the root), and the way back up from it.
+app_path:
+  type: str
+  default: "{% if app_dir != '.' %}{{ app_dir }}/{% endif %}"
+  when: false
+
+app_to_root:
+  type: str
+  default: "{% if app_dir != '.' %}../{% endif %}"
+  when: false
+
+own_ci:
+  type: bool
+  help: Does the project run its own CI? Then it gets no CI, Dependabot check, Dependabot fixer or Dependabot settings from here, and calls dependabot-after-ci.yml itself (README)
+  default: false
 
 node_version:
   type: str

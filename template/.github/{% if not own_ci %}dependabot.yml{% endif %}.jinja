@@ -3,7 +3,7 @@ version: 2
 # usually found and pulled by then, before it reaches main. Security updates never wait.
 updates:
   - package-ecosystem: npm
-    directory: /{{ app_dir }}
+    directory: /{% if app_path %}{{ app_dir }}{% endif %}
     schedule:
       interval: weekly
       day: monday

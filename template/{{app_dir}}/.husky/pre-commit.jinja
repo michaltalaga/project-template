@@ -1,1 +1,1 @@
-cd {{ app_dir }} && npx lint-staged
+{% if app_path %}cd {{ app_dir }} && {% endif %}npx lint-staged

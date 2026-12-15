@@ -5,12 +5,12 @@
 ## Start
 
 ```sh
-cd {{ app_dir }}
-npm install          # also installs the pre-commit hook
+{% if app_path %}cd {{ app_dir }}
+{% endif %}npm install          # also installs the pre-commit hook
 npm run check        # everything CI runs
 ```
 
-Commit `{{ app_dir }}/package-lock.json`: CI installs from it.
+Commit `{{ app_path }}package-lock.json`: CI installs from it.
 
 ## One-time GitHub setup
 

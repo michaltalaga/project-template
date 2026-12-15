@@ -9,7 +9,7 @@ uvx copier copy gh:michaltalaga/project-template my-project   # new project
 uvx copier update                                             # in a project: pull in this template's changes
 ```
 
-Copier asks for the project's name, the owner's name, the app's folder and the Node version, and keeps the answers in the project's `.copier-answers.yml`. The project's README lists the one-time GitHub setup.
+Copier asks for the project's name, the owner's name, the app's folder (`.` when the app is the repository's root), whether the project runs its own CI, and the Node version, and keeps the answers in the project's `.copier-answers.yml`. An existing project adopts the template the same way: `uvx copier copy` in its folder, keeping its own version of each file it has changed. The project's README lists the one-time GitHub setup.
 
 ## What a project gets
 
@@ -27,7 +27,7 @@ Copier asks for the project's name, the owner's name, the app's folder and the N
 
 ## A project with its own CI
 
-A project whose own CI checks pull requests, rather than one Node app with `npm run check`, can still use the shared Dependabot workflows. It calls `dependabot-after-ci.yml` each time its CI ends, in place of the Dependabot check: a Dependabot PR merges once that CI passed on it, and a failing one goes to Claude through `fix-dependabot.yml`. Either way, its CI is then started on `main`.
+A project whose own CI checks pull requests, rather than one Node app with `npm run check`, answers yes to Copier's question about its own CI: it then gets no `ci.yml`, Dependabot check, Dependabot fixer or `.github/dependabot.yml` from here, and keeps its own. It can still use the shared Dependabot workflows. It calls `dependabot-after-ci.yml` each time its CI ends, in place of the Dependabot check: a Dependabot PR merges once that CI passed on it, and a failing one goes to Claude through `fix-dependabot.yml`. Either way, its CI is then started on `main`.
 
 ```yaml
 on:
@@ -57,4 +57,4 @@ A template for one kind of project, such as a web app on Cloudflare, is a separa
 
 ## Test
 
-`scripts/test-template.sh` renders a project with the default answers and checks it: the workflows are valid and call the shared ones correctly (a caller of `dependabot-after-ci.yml` too), the hook tests and `npm run check` pass, and the pre-commit hook formats staged files. CI runs it on every push.
+`scripts/test-template.sh` renders a project with the default answers, and one with the app at the root and its own CI, and checks each: the workflows are valid and call the shared ones correctly (a caller of `dependabot-after-ci.yml` too), the hook tests and `npm run check` pass, and the pre-commit hook formats staged files. CI runs it on every push.

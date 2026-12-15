@@ -18,7 +18,7 @@ When you learn something lasting (a decision, a preference of {{ owner_name }}'s
 
 Keep modules and functions small, each doing one job. Use names that say what a thing is and what it does. Don't duplicate logic or hide side effects. Give every tuning number a named constant.
 
-Formatting is automatic: a Claude Code hook formats (dprint) and lint-fixes (oxlint) each file you edit in `{{ app_dir }}/`, and a pre-commit hook does the same on commit. Don't fix spacing or indentation by hand; fix any lint error it reports, because CI fails on lint errors but never on formatting.
+Formatting is automatic: a Claude Code hook formats (dprint) and lint-fixes (oxlint) each file you edit in `{{ app_path or "./" }}`, and a pre-commit hook does the same on commit. Don't fix spacing or indentation by hand; fix any lint error it reports, because CI fails on lint errors but never on formatting.
 
 Lines have no length limit. The formatter keeps the line breaks you write and never adds one, so where a line breaks is your choice: break only where it shows structure (one item per line of a list, one step per line of a chain, one branch per line of a condition), never just to keep a line short.
 
@@ -26,7 +26,7 @@ Follow SOLID, especially dependency inversion (depend on interfaces, not concret
 
 ## TypeScript only
 
-Write all code in TypeScript: the app, its tests and configs, Claude Code hooks and CI scripts. No JavaScript files (`.js`, `.mjs`, `.cjs`). Node runs `.ts` files directly by stripping the types, so what Node runs as it is (hooks, scripts, configs, and an app with no build step) uses only erasable syntax (no enums, namespaces or parameter properties) and imports other files by their `.ts` name. Code that a build tool compiles (a bundler, a test runner that transforms it) may use all of TypeScript. `{{ app_dir }}/tsconfig.json` type-checks every `.ts` file in the project as part of `npm run check`; where part of the app is compiled by a build tool, a tsconfig of its own type-checks that part without `erasableSyntaxOnly`.
+Write all code in TypeScript: the app, its tests and configs, Claude Code hooks and CI scripts. No JavaScript files (`.js`, `.mjs`, `.cjs`). Node runs `.ts` files directly by stripping the types, so what Node runs as it is (hooks, scripts, configs, and an app with no build step) uses only erasable syntax (no enums, namespaces or parameter properties) and imports other files by their `.ts` name. Code that a build tool compiles (a bundler, a test runner that transforms it) may use all of TypeScript. `{{ app_path }}tsconfig.json` type-checks every `.ts` file in the project as part of `npm run check`; where part of the app is compiled by a build tool, a tsconfig of its own type-checks that part without `erasableSyntaxOnly`.
 
 ## Provider model: depend on abstractions
 
@@ -64,7 +64,7 @@ Nothing is done until it is tested. Every change is covered by tests in the same
 - **Test behaviour, not data.** Assert what happened, what didn't happen, and in what order: the state that changed, the action refused. Don't assert exact message strings or exception messages; asserting the error's type or the refusal's kind is fine. The exception is user-facing text that is itself the feature, checked in E2E tests. Fewer tests that each check real logic beat many that pin wording.
 - When the code gets its first layers, add an architecture test that checks that dependencies point inward, and keep it passing.
 - When you add the unit test config, set coverage thresholds in it, and never lower them.
-- Run the full check (`cd {{ app_dir }} && npm run check`) before you call work finished. After changing a hook in `.claude/hooks/` or a script in `.github/scripts/`, also run `node --test ".claude/hooks/*.test.ts"` (and `".github/scripts/*.test.ts"` when there are any).
+- Run the full check (`{% if app_path %}cd {{ app_dir }} && {% endif %}npm run check`) before you call work finished. After changing a hook in `.claude/hooks/` or a script in `.github/scripts/`, also run `node --test ".claude/hooks/*.test.ts"` (and `".github/scripts/*.test.ts"` when there are any).
 
 ## Documentation
 
