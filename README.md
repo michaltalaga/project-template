@@ -53,7 +53,7 @@ Before Claude starts, the project's own composite action at `.github/actions/set
 
 ## Layering
 
-A template for one kind of project, such as a Cloudflare game, is a separate Copier template applied to the same project after this one, with its own answers file (`_answers_file` in its `copier.yml`), so each can be updated on its own. It adds its own files and puts its rules for Claude in `.claude/rules/`, which Claude Code loads like `CLAUDE.md`.
+A template for one kind of project, such as a web app on Cloudflare, is a separate Copier template applied to the same project after this one, with its own answers file (`_answers_file` in its `copier.yml`), so each can be updated on its own. It adds its own files and puts its rules for Claude in `.claude/rules/`, which Claude Code loads like `CLAUDE.md`.
 
 ## Test
 

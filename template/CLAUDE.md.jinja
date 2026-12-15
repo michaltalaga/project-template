@@ -58,7 +58,7 @@ Providers keep parts swappable; hooks keep them independent. Where several parts
 Nothing is done until it is tested. Every change is covered by tests in the same commit.
 
 - **Unit tests** for rules, view models and providers. They run headless, with test doubles for randomness, storage and time.
-- **End-to-end tests** (Playwright) for every user-facing flow, run against a production build with a fixed random seed. Unit tests alone are never enough for anything the user sees.
+- **End-to-end tests** (Playwright) for every user-facing flow, run against a production build, with any randomness fixed by a seed. Unit tests alone are never enough for anything the user sees.
 - **Click through the interface.** E2E tests drive the UI the way a user does: click every button, fill every form, walk every screen of the flow, and check that each step works and shows the right result.
 - **Check that it looks right.** For every screen you add or change, take screenshots and look at them yourself. Layout must be tidy: nothing overlapping, cut off, misaligned or unreadable. Keep screenshot comparisons in the E2E suite so visual breakage is caught later.
 - **Test behaviour, not data.** Assert what happened, what didn't happen, and in what order: the state that changed, the action refused. Don't assert exact message strings or exception messages; asserting the error's type or the refusal's kind is fine. The exception is user-facing text that is itself the feature, checked in E2E tests. Fewer tests that each check real logic beat many that pin wording.
