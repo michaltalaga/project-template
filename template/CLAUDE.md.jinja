@@ -74,6 +74,7 @@ Write as little as needed. The code is the source of truth for how things work, 
 
 - **Answers.** Short and to the point. Elaborate only when asked. No speculation. Avoid AI jargon; {{ owner_name }} is technical but not an AI expert.
 - **Cloud sessions** (each has its own copy of the repository): work directly on `main` and push to `main` when done, whatever the size of the task.
+- **Cloud environment setup** lives in the repository: `scripts/cloud-environment-setup.sh` runs each piece in `scripts/cloud-environment-setup.d/`, and a new setup step is a new piece there. The environment's "Setup script" field holds only the line that runs every repository's: `for setup in */scripts/cloud-environment-setup.sh; do [ ! -f "$setup" ] || bash "$setup"; done`.
 - **Local sessions, small change** (a few lines, docs, a single focused fix): commit directly on `main`.
 - **Local sessions, larger change** (a feature, a refactor, several files): work on a branch in a new git worktree (`git worktree add ../{{ project_slug }}-<topic> -b <topic>`), then merge it into `main`.
 - **Merging.** When the work is done and agreed as ready, merge it straight into `main` and push. Don't open a pull request and don't ask what to merge.

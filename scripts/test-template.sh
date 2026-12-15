@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Renders the template with its default answers into a temporary folder and checks that the new
 # project works: its workflows are valid and call the shared ones with the right inputs, its hook
-# tests and `npm run check` pass, its pre-commit hook formats staged files, lint tells node:test calls
+# tests and `npm run check` pass, its cloud environment setup runs every piece in order and goes on after
+# a failure, its pre-commit hook formats staged files, lint tells node:test calls
 # from forgotten awaits, and neither it nor the template holds a JavaScript file.
 # Needs node, npm, git, uv and shellcheck.
 set -euo pipefail
@@ -64,6 +65,18 @@ git -C "$WORK/lint" init --quiet
 step "Install the app"
 git -C "$PROJECT" init --quiet --initial-branch main
 (cd "$APP" && npm install --no-audit --no-fund --loglevel error)
+
+step "The cloud environment setup runs every piece in order, and goes on after one fails"
+SETUP_LOG="$WORK/setup.log"
+PIECES="$PROJECT/scripts/cloud-environment-setup.d"
+printf 'echo first >> "%s"; exit 1\n' "$SETUP_LOG" > "$PIECES/00-fails.sh"
+printf 'echo last >> "%s"\n' "$SETUP_LOG" > "$PIECES/99-last.sh"
+# The line CLAUDE.md gives for the environment's field, run where the field runs: in the folder that holds the checkouts.
+(cd "$WORK" && for setup in */scripts/cloud-environment-setup.sh; do [ ! -f "$setup" ] || bash "$setup"; done)
+[ "$(cat "$SETUP_LOG")" = "$(printf 'first\nlast')" ] || { echo "The setup didn't run every piece in order: $(cat "$SETUP_LOG")"; exit 1; }
+[ -d "$APP/node_modules" ] || { echo "The setup didn't install the app's packages."; exit 1; }
+rm "$PIECES/00-fails.sh" "$PIECES/99-last.sh"
+(cd "$PROJECT" && uvx --from shellcheck-py shellcheck --shell=bash scripts/cloud-environment-setup.sh scripts/cloud-environment-setup.d/*.sh)
 
 step "Hook tests"
 (cd "$PROJECT" && node --test .claude/hooks/*.test.ts)
