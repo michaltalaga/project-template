@@ -1,6 +1,8 @@
 # Shared: runs Claude Code once when a project's "Dependabot check" failed its
 # tests on a Dependabot PR. The project's caller listens for that check with
-# workflow_run and passes the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
+# workflow_run and passes the Actions secret CLAUDE_CODE_OAUTH_TOKEN. For a
+# project whose own CI checks pull requests, dependabot-after-ci.yml calls this
+# when that CI failed.
 #
 # Security: workflow_run has secrets and a write token, so this only runs for
 # runs started by dependabot[bot] on a dependabot/* branch of the project's own
@@ -11,9 +13,28 @@ on:
   workflow_call:
     inputs:
       app-dir:
-        description: Folder that holds the app's package.json
+        description: Folder that holds the app's package.json, where check-command runs
         type: string
         required: true
+      setup:
+        description: >-
+          How the project is set up before Claude starts: "node-app" (Node from the app's .nvmrc, its npm packages, and Playwright's
+          Chromium when the app uses Playwright) or "project" (the project's own composite action at .github/actions/setup, given
+          full "true": it sets up everything check-command needs)
+        type: string
+        default: node-app
+      check-command:
+        description: The command, run in app-dir, that checks everything; Claude runs it to find the failure and to check its fix
+        type: string
+        default: npm run check
+      tests-job:
+        description: Claude starts only when a job of the failed run whose name ends with this failed; empty for any job
+        type: string
+        default: Tests
+      allowed-tools:
+        description: More tools Claude may use, comma-separated, such as "Bash(dotnet:*)" for a check-command that runs dotnet
+        type: string
+        default: ""
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
@@ -43,9 +64,10 @@ jobs:
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
+          TESTS_JOB: ${{ inputs.tests-job }}
         run: |
           failed=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.name | endswith("Tests")) | .conclusion] | any(. == "failure")')
+            | jq --arg suffix "$TESTS_JOB" '[.jobs[] | select(.name | endswith($suffix)) | .conclusion] | any(. == "failure")')
           echo "tests failed: $failed"
           echo "tests_failed=$failed" >> "$GITHUB_OUTPUT"
       - if: steps.gate.outputs.tests_failed == 'true'
@@ -53,10 +75,14 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_branch }}
           fetch-depth: 0
-      - if: steps.gate.outputs.tests_failed == 'true'
+      - if: steps.gate.outputs.tests_failed == 'true' && inputs.setup == 'node-app'
         uses: michaltalaga/project-template/.github/actions/setup-node-app@main
         with:
           app-dir: ${{ inputs.app-dir }}
+      - if: steps.gate.outputs.tests_failed == 'true' && inputs.setup == 'project'
+        uses: ./.github/actions/setup
+        with:
+          full: "true"
       - if: steps.gate.outputs.tests_failed == 'true'
         name: Configure git
         run: |
@@ -75,22 +101,23 @@ jobs:
           display_report: true
           claude_args: |
             --max-turns 40
-            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(npm:*),Bash(npx:*),Bash(git:*),Bash(gh:*),Bash(cd:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(grep:*),Bash(find:*)"
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(npm:*),Bash(npx:*),Bash(git:*),Bash(gh:*),Bash(cd:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(grep:*),Bash(find:*)${{ inputs.allowed-tools != '' && format(',{0}', inputs.allowed-tools) || '' }}"
           prompt: |
             # Fix a failing Dependabot PR
 
             You run in GitHub Actions on Dependabot PR #${{ github.event.workflow_run.pull_requests[0].number }}
-            (branch `${{ github.event.workflow_run.head_branch }}`), whose `npm run check` failed.
-            The branch is checked out, dependencies are installed in `${{ inputs.app-dir }}/`
-            and Playwright's Chromium is ready if the app uses it. Follow `CLAUDE.md`.
+            (branch `${{ github.event.workflow_run.head_branch }}`), whose check failed in run
+            ${{ github.event.workflow_run.id }}. The branch is checked out, and the project's tools and
+            dependencies are set up. Follow `CLAUDE.md`.
 
             ## Steps
 
             1. Read the PR title and body (`gh pr view <PR>`) to see which packages changed.
-            2. In `${{ inputs.app-dir }}/`, run `npm run check` and find why it fails.
+            2. See what failed: `gh run view ${{ github.event.workflow_run.id }} --log-failed`. In
+               `${{ inputs.app-dir }}/`, run `${{ inputs.check-command }}` and find why it fails.
             3. Fix the code so it works with the new package versions. Keep the fix small.
                If the fix is not reasonable (large rewrite, unclear cause), go to step 6.
-            4. Run `npm run check` again until it passes.
+            4. Run `${{ inputs.check-command }}` again until it passes.
             5. Commit with a message that says what broke and how you fixed it, push to the
                PR branch, then merge: `gh pr merge <PR> --squash --delete-branch`. Stop.
             6. If you cannot make it pass: do not push. Comment on the PR with

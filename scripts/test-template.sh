@@ -22,6 +22,41 @@ LINT="$WORK/lint/.github/workflows"
 mkdir -p "$LINT"
 for file in "$ROOT"/.github/workflows/*.yml; do cp "$file" "$LINT/shared-$(basename "$file")"; done
 cp "$PROJECT"/.github/workflows/*.yml "$LINT/"
+# A project whose own CI checks pull requests: its caller of dependabot-after-ci.yml, and its own setup action.
+cat > "$LINT/own-ci-dependabot.yml" <<'YAML'
+name: Dependabot after CI
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+permissions:
+  contents: read
+jobs:
+  dependabot:
+    uses: michaltalaga/project-template/.github/workflows/dependabot-after-ci.yml@main
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    with:
+      check-command: npm test
+YAML
+mkdir -p "$WORK/lint/.github/actions/setup"
+cat > "$WORK/lint/.github/actions/setup/action.yml" <<'YAML'
+name: Set up the project
+description: A project's own setup, which fix-dependabot.yml runs with full "true" when its setup is "project"
+inputs:
+  full:
+    description: Set up everything the project's check needs ("true")
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo "Everything set up for the check."
+YAML
 sed -i 's#michaltalaga/project-template/\.github/workflows/\([a-z-]*\.yml\)@main#./.github/workflows/shared-\1#' "$LINT"/*.yml
 git -C "$WORK/lint" init --quiet
 (cd "$WORK/lint" && uvx --from actionlint-py actionlint)
