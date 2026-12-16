@@ -1,10 +1,19 @@
 # Tests every push to main with project-template's shared check.
+{%- if app_dir != '.' %}
+# A push that changes only Markdown outside the app (docs, memory, rules for Claude) can't break it, so it skips the check.
+{%- endif %}
 # By hand: Actions > CI > Run workflow, on main.
 name: CI
 
 on:
   push:
     branches: [main]
+{%- if app_dir != '.' %}
+    paths:
+      - "**"
+      - "!**.md"
+      - "{{ app_dir }}/**"
+{%- endif %}
   workflow_dispatch:
 
 permissions:
