@@ -49,7 +49,7 @@ app_to_root:
 
 own_ci:
   type: bool
-  help: Does the project run its own CI? Then it gets no CI, Dependabot check, Dependabot fixer or Dependabot settings from here, and calls dependabot-after-ci.yml itself (README)
+  help: Does the project run its own CI? Then it gets no CI, CI fixer, Dependabot check, Dependabot fixer or Dependabot settings from here, and calls dependabot-after-ci.yml and fix-ci.yml itself (README)
   default: false
 
 node_version:

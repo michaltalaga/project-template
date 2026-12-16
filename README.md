@@ -16,7 +16,7 @@ Copier asks for the project's name, the owner's name, the app's folder (`.` when
 - Rules for Claude in `CLAUDE.md`: how we work, clean code, TypeScript only, the provider model, hooks, tests and docs.
 - Shared memory in `docs/memory.md`, and a Claude Code hook that blocks Claude's machine-local memory so notes land there.
 - A Claude Code hook that formats (dprint, with no line length limit) and lint-fixes (oxlint) every file Claude edits in the app, and a pre-commit hook that does the same.
-- CI that runs the full check on every push to `main`, except one that changes only Markdown outside the app.
+- CI that runs the full check on every push to `main`, except one that changes only Markdown outside the app. When it fails, Claude tries once to fix `main`, and opens an issue when it can't.
 - Dependabot, for versions at least a week old, whose PRs merge when the check passes; when it fails, Claude tries to fix the PR.
 - A weekly docs cleanup by Claude, as one PR for the owner to review.
 
@@ -27,7 +27,7 @@ Copier asks for the project's name, the owner's name, the app's folder (`.` when
 
 ## A project with its own CI
 
-A project whose own CI checks pull requests, rather than one Node app with `npm run check`, answers yes to Copier's question about its own CI: it then gets no `ci.yml`, Dependabot check, Dependabot fixer or `.github/dependabot.yml` from here, and keeps its own. It can still use the shared Dependabot workflows. It calls `dependabot-after-ci.yml` each time its CI ends, in place of the Dependabot check: a Dependabot PR merges once that CI passed on it, and a failing one goes to Claude through `fix-dependabot.yml`. Either way, its CI is then started on `main`.
+A project whose own CI checks pull requests, rather than one Node app with `npm run check`, answers yes to Copier's question about its own CI: it then gets no `ci.yml`, CI fixer, Dependabot check, Dependabot fixer or `.github/dependabot.yml` from here, and keeps its own. It can still use the shared Dependabot workflows. It calls `dependabot-after-ci.yml` each time its CI ends, in place of the Dependabot check: a Dependabot PR merges once that CI passed on it, and a failing one goes to Claude through `fix-dependabot.yml`. Either way, its CI is then started on `main`.
 
 ```yaml
 on:
@@ -49,6 +49,8 @@ jobs:
       check-command: npm test   # what Claude runs to find the failure and check its fix
 ```
 
+To have Claude fix its CI when it fails on `main`, it calls `fix-ci.yml` the same way, from a workflow of its own on the same trigger with `branches: [main]`, with `app-dir`, `setup: project` and its `check-command`, and the permissions `actions`, `contents` and `issues: write`.
+
 Before Claude starts, the project's own composite action at `.github/actions/setup` runs with `full: "true"`, and sets up everything `check-command` needs. `allowed-tools` lets Claude run more than npm, such as `Bash(dotnet:*)`. The project keeps its own `.github/dependabot.yml`.
 
 ## Layering
@@ -57,4 +59,4 @@ A template for one kind of project, such as a web app on Cloudflare, is a separa
 
 ## Test
 
-`scripts/test-template.sh` renders a project with the default answers, and one with the app at the root and its own CI, and checks each: the workflows are valid and call the shared ones correctly (a caller of `dependabot-after-ci.yml` too), the hook tests and `npm run check` pass, and the pre-commit hook formats staged files. CI runs it on every push.
+`scripts/test-template.sh` renders a project with the default answers, and one with the app at the root and its own CI, and checks each: the workflows are valid and call the shared ones correctly (callers of `dependabot-after-ci.yml` and `fix-ci.yml` with the project's own setup too), the hook tests and `npm run check` pass, and the pre-commit hook formats staged files. CI runs it on every push.

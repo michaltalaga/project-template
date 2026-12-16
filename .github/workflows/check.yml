@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   check:
-    # fix-dependabot.yml finds this job by its name.
+    # fix-dependabot.yml and fix-ci.yml find this job by its name.
     name: Tests
     runs-on: ubuntu-latest
     timeout-minutes: 30

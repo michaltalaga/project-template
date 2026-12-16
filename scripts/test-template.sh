@@ -28,7 +28,7 @@ step "Render the template"
 uvx copier copy --quiet --defaults --vcs-ref HEAD "${ANSWERS[@]}" "$ROOT" "$PROJECT"
 
 step "The template's CI and Dependabot files come only to a project without its own CI"
-for file in .github/workflows/ci.yml .github/workflows/dependabot-check.yml .github/workflows/fix-dependabot.yml .github/dependabot.yml; do
+for file in .github/workflows/ci.yml .github/workflows/fix-ci.yml .github/workflows/dependabot-check.yml .github/workflows/fix-dependabot.yml .github/dependabot.yml; do
   if [ "$own_ci" = true ] && [ -e "$PROJECT/$file" ]; then echo "A project with its own CI got $file"; exit 1; fi
   if [ "$own_ci" = false ] && [ ! -e "$PROJECT/$file" ]; then echo "A project without its own CI has no $file"; exit 1; fi
 done
@@ -38,7 +38,7 @@ LINT="$WORK/lint/.github/workflows"
 mkdir -p "$LINT"
 for file in "$ROOT"/.github/workflows/*.yml; do cp "$file" "$LINT/shared-$(basename "$file")"; done
 cp "$PROJECT"/.github/workflows/*.yml "$LINT/"
-# A project whose own CI checks pull requests: its caller of dependabot-after-ci.yml, and its own setup action.
+# A project whose own CI checks pull requests: its callers of dependabot-after-ci.yml and fix-ci.yml, and its own setup action.
 cat > "$LINT/own-ci-dependabot.yml" <<'YAML'
 name: Dependabot after CI
 on:
@@ -59,10 +59,33 @@ jobs:
     with:
       check-command: npm test
 YAML
+cat > "$LINT/own-ci-fix-ci.yml" <<'YAML'
+name: Fix CI
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  fix:
+    uses: michaltalaga/project-template/.github/workflows/fix-ci.yml@main
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    with:
+      app-dir: "."
+      setup: project
+      check-command: npm test
+YAML
 mkdir -p "$WORK/lint/.github/actions/setup"
 cat > "$WORK/lint/.github/actions/setup/action.yml" <<'YAML'
 name: Set up the project
-description: A project's own setup, which fix-dependabot.yml runs with full "true" when its setup is "project"
+description: A project's own setup, which fix-dependabot.yml and fix-ci.yml run with full "true" when their setup is "project"
 inputs:
   full:
     description: Set up everything the project's check needs ("true")
