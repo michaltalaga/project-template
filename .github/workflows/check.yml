@@ -1,5 +1,10 @@
 # Shared: the full check of a project. Projects call it from their CI and their
 # Dependabot check, at @main, so a change here reaches every project at once.
+#
+# It runs the app's `check` script on one machine. An app whose check is slow
+# splits it into scripts named `ci:<part>` in its package.json instead: each
+# part runs on a machine of its own, all at the same time, and together the
+# parts must check everything `check` does.
 name: Check
 
 on:
@@ -14,20 +19,60 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    # fix-dependabot.yml and fix-ci.yml find this job by its name.
-    name: Tests
+  parts:
+    name: Find the parts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scripts: ${{ steps.list.outputs.scripts }}
+    steps:
+      - name: List the app's ci:<part> scripts, or check alone
+        id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_JSON: ${{ inputs.app-dir }}/package.json
+        run: |
+          scripts=$(gh api "repos/$GITHUB_REPOSITORY/contents/${PACKAGE_JSON#./}?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw" \
+            | jq -c '[.scripts // {} | keys_unsorted[] | select(startswith("ci:"))] | if length == 0 then ["check"] else . end')
+          echo "Parts: $scripts"
+          echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
+
+  part:
+    name: ${{ matrix.script }}
+    needs: parts
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        script: ${{ fromJSON(needs.parts.outputs.scripts) }}
     steps:
       - uses: actions/checkout@v7
       - uses: michaltalaga/project-template/.github/actions/setup-node-app@main
         with:
           app-dir: ${{ inputs.app-dir }}
       - name: Hook and script tests
+        if: strategy.job-index == 0
         run: |
           mapfile -t tests < <(git ls-files '.claude/hooks/*.test.ts' '.github/scripts/*.test.ts')
           if [ "${#tests[@]}" -gt 0 ]; then node --test "${tests[@]}"; fi
-      - name: Full check
+      - name: npm run ${{ matrix.script }}
         working-directory: ${{ inputs.app-dir }}
-        run: npm run check
+        env:
+          SCRIPT: ${{ matrix.script }}
+        run: npm run "$SCRIPT"
+
+  check:
+    # fix-dependabot.yml and fix-ci.yml find this job by its name: it fails when any part failed.
+    name: Tests
+    needs: part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.part.result }}
+        run: |
+          echo "The parts: $RESULT"
+          [ "$RESULT" = success ]
