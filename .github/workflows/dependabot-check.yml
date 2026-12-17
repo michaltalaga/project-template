@@ -1,6 +1,6 @@
-# Shared: checks a Dependabot PR and merges it into main when the check passes.
-# When the check fails, fix-dependabot.yml hands the PR to Claude.
-# The project's caller runs this for Dependabot PRs only.
+# Shared: checks a Dependabot PR and merges it into main when the check passes,
+# then has the project's CI test main. When the check fails, fix-dependabot.yml
+# hands the PR to Claude. The project's caller runs this for Dependabot PRs only.
 name: Dependabot check
 
 on:
@@ -14,6 +14,10 @@ on:
         description: The project's workflow that tests main, started after the merge
         type: string
         default: ci.yml
+      announce:
+        description: Announce main-changed after the merge, for a CI that listens for it, in place of starting ci-workflow
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,6 +44,11 @@ jobs:
       - name: Merge into main
         run: gh pr merge "${{ github.event.pull_request.html_url }}" --squash --delete-branch
       # A merge made with the run's own token starts no workflow, so the
-      # project's CI is started here to test main.
-      - name: Start CI on main
+      # project's CI is told: by an announcement, or by starting it by name.
+      - if: inputs.announce
+        uses: michaltalaga/project-template/.github/actions/announce@main
+        with:
+          event: main-changed
+      - if: ${{ !inputs.announce }}
+        name: Start CI on main
         run: gh workflow run "${{ inputs.ci-workflow }}" --ref main --repo "${{ github.repository }}"

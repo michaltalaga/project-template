@@ -3,7 +3,8 @@
 # (workflow_run) and passes the Actions secret CLAUDE_CODE_OAUTH_TOKEN. When the
 # CI passed on a Dependabot PR, the PR merges into main; when it failed,
 # fix-dependabot.yml hands the PR to Claude. After a merge the project's CI is
-# started on main, since a merge made with a run's own token starts no workflow.
+# told, since a merge made with a run's own token starts no workflow: by an
+# announcement (main-changed) when the caller sets announce, else by its name.
 #
 # Security: workflow_run has secrets and a write token, so each job runs only for
 # runs started by dependabot[bot] on a dependabot/* branch of the project's own
@@ -37,6 +38,10 @@ on:
         description: More tools Claude may use, comma-separated, as in fix-dependabot.yml
         type: string
         default: ""
+      announce:
+        description: Announce main-changed after a merge, for a CI that listens for it, in place of starting ci-workflow
+        type: boolean
+        default: false
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
@@ -68,7 +73,12 @@ jobs:
       # Only the commit the CI passed on: a PR that has moved on since waits for its own run.
       - name: Merge into main
         run: gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --match-head-commit "$HEAD_SHA" --squash --delete-branch
-      - name: Start CI on main
+      - if: inputs.announce
+        uses: michaltalaga/project-template/.github/actions/announce@main
+        with:
+          event: main-changed
+      - if: ${{ !inputs.announce }}
+        name: Start CI on main
         run: gh workflow run "$CI_WORKFLOW" --ref main --repo "$GITHUB_REPOSITORY"
 
   fix:
@@ -91,12 +101,13 @@ jobs:
       check-command: ${{ inputs.check-command }}
       tests-job: ${{ inputs.tests-job }}
       allowed-tools: ${{ inputs.allowed-tools }}
+      announce: ${{ inputs.announce }}
 
-  # Claude merges a PR it fixed with the run's own token, which starts no workflow.
+  # Claude merges a PR it fixed with the run's own token, which starts no workflow. With announce, the fix job announces it.
   start-ci:
     name: Start CI on main
     needs: fix
-    if: needs.fix.result == 'success'
+    if: needs.fix.result == 'success' && !inputs.announce
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
