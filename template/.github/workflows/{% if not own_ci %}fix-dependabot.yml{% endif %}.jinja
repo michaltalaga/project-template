@@ -1,6 +1,7 @@
 # Runs Claude Code once when "Dependabot check" fails its tests on a Dependabot
 # PR, through project-template's shared workflow, which also holds the security
-# checks. Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
+# checks. A PR Claude fixes and merges is announced as main-changed, so CI tests
+# main. Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
 name: Fix Dependabot PR
 
 on:
@@ -27,3 +28,4 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: {% raw %}${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}{% endraw %}
     with:
       app-dir: {{ app_dir }}
+      announce: true

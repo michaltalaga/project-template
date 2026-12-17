@@ -1,7 +1,9 @@
-# Tests every push to main with project-template's shared check.
+# Tests main with project-template's shared check: each push to it, and each change a workflow announces (main-changed),
+# since GitHub starts no workflow for a push made with a run's own token.
 {%- if app_dir != '.' %}
 # A push that changes only Markdown outside the app (docs, memory, rules for Claude) can't break it, so it skips the check.
 {%- endif %}
+# The result on main is announced (main-passed or main-failed) for the workflows that listen for it; CI knows none of them.
 # By hand: Actions > CI > Run workflow, on main.
 name: CI
 
@@ -14,6 +16,8 @@ on:
       - "!**.md"
       - "{{ app_dir }}/**"
 {%- endif %}
+  repository_dispatch:
+    types: [main-changed]
   workflow_dispatch:
 
 permissions:
@@ -24,3 +28,18 @@ jobs:
     uses: michaltalaga/project-template/.github/workflows/check.yml@main
     with:
       app-dir: {{ app_dir }}
+
+  announce:
+    name: Announce the result
+    needs: check
+    if: {% raw %}always() && github.ref == 'refs/heads/main' && (needs.check.result == 'success' || needs.check.result == 'failure'){% endraw %}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: michaltalaga/project-template/.github/actions/announce@main
+        with:
+          event: {% raw %}${{ needs.check.result == 'success' && 'main-passed' || 'main-failed' }}{% endraw %}
+          commit: {% raw %}${{ github.sha }}{% endraw %}
+          run: {% raw %}${{ github.run_id }}{% endraw %}

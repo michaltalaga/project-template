@@ -1,14 +1,11 @@
-# Runs Claude Code once when CI fails its tests on main, through project-template's
-# shared workflow, which also holds the security checks: Claude fixes main and
-# starts CI again, or opens an issue saying why it can't. Needs the Actions secret
-# CLAUDE_CODE_OAUTH_TOKEN.
+# Runs Claude Code once when CI announces that main failed its tests (main-failed), through project-template's
+# shared workflow, which also holds the security checks: Claude fixes main and announces the change, or opens an
+# issue saying why it can't. Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
 name: Fix CI
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  repository_dispatch:
+    types: [main-failed]
 
 # One fix at a time: a later failure waits, and then finds whether main is still broken.
 concurrency:

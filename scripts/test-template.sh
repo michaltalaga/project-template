@@ -58,14 +58,13 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
     with:
       check-command: npm test
+      announce: true
 YAML
 cat > "$LINT/own-ci-fix-ci.yml" <<'YAML'
 name: Fix CI
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  repository_dispatch:
+    types: [main-failed]
 permissions:
   contents: read
 jobs:
@@ -97,6 +96,9 @@ runs:
       run: echo "Everything set up for the check."
 YAML
 sed -i 's#michaltalaga/project-template/\.github/workflows/\([a-z-]*\.yml\)@main#./.github/workflows/shared-\1#' "$LINT"/*.yml
+# The shared actions too, so their inputs are checked where they are used.
+cp -r "$ROOT"/.github/actions/* "$WORK/lint/.github/actions/"
+sed -i 's#michaltalaga/project-template/\.github/actions/\([a-z-]*\)@main#./.github/actions/\1#' "$LINT"/*.yml
 git -C "$WORK/lint" init --quiet
 (cd "$WORK/lint" && uvx --from actionlint-py actionlint)
 

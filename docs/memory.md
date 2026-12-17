@@ -7,4 +7,5 @@ Lasting decisions and hard-won facts about this template repository, one line ea
 - The repository's name has no "copier" or "base" in it, by design.
 - Projects call the shared workflows at `@main`, not at a tag, so a fix reaches every project at once without a `copier update`.
 - The formatter is dprint, not Prettier: Prettier always breaks lines at a fixed width and drops the author's breaks everywhere but in objects; dprint keeps them and adds none (checked 2026-12).
+- Workflows hand work on by events (`repository_dispatch`, `.github/actions/announce`), not by `workflow_run` or by starting another workflow by name (Michal, 2026-12-17): GitHub starts no workflow for a push made with a run's own token, and no `workflow_run` after a run that token started, so a fix never went live; a workflow that names another was rejected, and a GitHub App's key to push with was rejected as a hack.
 - The docs cleanup takes no project-specific instructions as an input: a project's `CLAUDE.md` and `.claude/rules/` say what its docs hold, where they live and how they are kept, and the cleanup follows them over its own steps.
