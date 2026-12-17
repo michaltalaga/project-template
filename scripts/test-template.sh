@@ -6,7 +6,9 @@
 # a failure, its pre-commit hook formats staged files, and copying the template again leaves the
 # app's package.json alone. With its own CI, also: it gets the CI fixer and Dependabot's caller, with
 # its answers. With the defaults, also: lint tells node:test calls from forgotten awaits,
-# and neither the project nor the template holds a JavaScript file.
+# and neither the project nor the template holds a JavaScript file. Then, in a project made from two
+# stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
+# its own, refuses a working tree with changes, and stops at a conflict.
 # Needs node, npm, git, uv, jq and shellcheck.
 set -euo pipefail
 
@@ -142,6 +144,66 @@ rm -rf "$LINT_DIR"
 step "No JavaScript files, in the template or the project"
 js=$( (git -C "$ROOT" ls-files; git -C "$PROJECT" ls-files) | grep -E '\.(js|mjs|cjs)(\.jinja)?$' || true)
 [ -z "$js" ] || { echo "JavaScript files: $js"; exit 1; }
+
+VARIANT=update-templates
+UPDATE="$WORK_ALL/update-templates"
+BASE="$UPDATE/base"
+LAYER="$UPDATE/layer"
+TARGET="$UPDATE/project"
+commit_all() { git -C "$1" add --all && git -C "$1" -c user.name=test -c user.email=test@example.com commit --quiet -m "$2"; }
+# make_template <folder> <answers file> <file>: a Copier template, in a git repository of its own, that renders one file holding "one".
+make_template() {
+  mkdir -p "$1/template"
+  printf '_subdirectory: template\n_answers_file: %s\n' "$2" > "$1/copier.yml"
+  printf '{{ _copier_answers|to_nice_yaml -}}\n' > "$1/template/{{_copier_conf.answers_file}}.jinja"
+  echo one > "$1/template/$3"
+  git -C "$1" init --quiet --initial-branch main
+  commit_all "$1" "Template"
+}
+# change_template <folder> <file> <content>: a new version of the template.
+change_template() { echo "$3" > "$1/template/$2"; commit_all "$1" "Change $2"; }
+run_update() { (cd "$TARGET" && GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com node scripts/update-templates.ts); }
+changed_in() { git -C "$TARGET" diff --name-only "$1" "$2" | sort | tr '\n' ' '; }
+
+step "A project made from a base template and a layer, with the update script"
+make_template "$BASE" .copier-answers.yml base.txt
+make_template "$LAYER" .copier-answers.layer.yml layer.txt
+mkdir -p "$TARGET/scripts"
+cp "$ROOT/template/scripts/update-templates.ts" "$TARGET/scripts/"
+git -C "$TARGET" init --quiet --initial-branch main
+uvx copier copy --quiet --defaults "$BASE" "$TARGET"
+uvx copier copy --quiet --defaults "$LAYER" "$TARGET"
+commit_all "$TARGET" "Project"
+
+step "It refuses a working tree with changes"
+echo dirty > "$TARGET/dirty.txt"
+before=$(git -C "$TARGET" rev-parse HEAD)
+if run_update > /dev/null 2>&1; then echo "It updated a working tree with changes"; exit 1; fi
+[ "$(git -C "$TARGET" rev-parse HEAD)" = "$before" ] || { echo "It committed in a working tree with changes"; exit 1; }
+rm "$TARGET/dirty.txt"
+
+step "It updates the base, then the layer, each in a commit of its own"
+change_template "$BASE" base.txt two
+change_template "$LAYER" layer.txt two
+run_update
+[ "$(cat "$TARGET/base.txt") $(cat "$TARGET/layer.txt")" = "two two" ] || { echo "Not updated: base.txt and layer.txt hold $(cat "$TARGET/base.txt") $(cat "$TARGET/layer.txt")"; exit 1; }
+[ "$(changed_in HEAD~2 HEAD~1)" = ".copier-answers.yml base.txt " ] || { echo "The first commit changed: $(changed_in HEAD~2 HEAD~1)"; exit 1; }
+[ "$(changed_in HEAD~1 HEAD)" = ".copier-answers.layer.yml layer.txt " ] || { echo "The second commit changed: $(changed_in HEAD~1 HEAD)"; exit 1; }
+[ -z "$(git -C "$TARGET" status --porcelain)" ] || { echo "It left changes uncommitted"; exit 1; }
+
+step "With every template up to date, it commits nothing"
+before=$(git -C "$TARGET" rev-parse HEAD)
+run_update > /dev/null
+[ "$(git -C "$TARGET" rev-parse HEAD)" = "$before" ] || { echo "It committed with nothing to update"; exit 1; }
+
+step "It stops at a conflict, uncommitted"
+echo mine > "$TARGET/layer.txt"
+commit_all "$TARGET" "The project's own layer.txt"
+change_template "$LAYER" layer.txt three
+before=$(git -C "$TARGET" rev-parse HEAD)
+if run_update > /dev/null 2>&1; then echo "It went on after a conflict"; exit 1; fi
+grep -q '^<<<<<<< ' "$TARGET/layer.txt" || { echo "No conflict in layer.txt: $(cat "$TARGET/layer.txt")"; exit 1; }
+[ "$(git -C "$TARGET" rev-parse HEAD)" = "$before" ] || { echo "It committed a conflict"; exit 1; }
 
 VARIANT=all
 step "All passed"

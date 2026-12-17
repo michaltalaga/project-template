@@ -1,6 +1,6 @@
 # Copier template: the working rules, Claude Code hooks and GitHub workflows every project shares.
 # New project:      uvx copier copy gh:michaltalaga/project-template <folder>
-# Pull in changes:  uvx copier update   (in the project)
+# Pull in changes:  node scripts/update-templates.ts   (in the project; updates every template it is made from)
 _min_copier_version: "9.0"
 _subdirectory: template
 

@@ -1,5 +1,5 @@
 // Type-checks every TypeScript file of the project: the app, its tests and configs, and the
-// Claude Code hooks and CI scripts outside it. Node runs .ts files as they are, stripping the
+// Claude Code hooks, CI scripts and the scripts in scripts/ outside it. Node runs .ts files as they are, stripping the
 // types, so only erasable syntax is allowed and imports name the .ts file.
 {
   "compilerOptions": {
@@ -18,6 +18,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["**/*.ts", "{{ app_to_root }}.claude/hooks", "{{ app_to_root }}.github/scripts"],
+  "include": ["**/*.ts", "{{ app_to_root }}.claude/hooks", "{{ app_to_root }}.github/scripts", "{{ app_to_root }}scripts"],
   "exclude": ["node_modules", "dist", "coverage", "test-results", "playwright-report"]
 }

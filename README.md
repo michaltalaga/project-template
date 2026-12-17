@@ -6,7 +6,7 @@ The working rules, Claude Code hooks and GitHub workflows that every project of 
 
 ```sh
 uvx copier copy gh:michaltalaga/project-template my-project   # new project
-uvx copier update                                             # in a project: pull in this template's changes
+node scripts/update-templates.ts                              # in a project: pull in the changes of every template it is made from
 ```
 
 Copier asks for the project's name, the owner's name, the app's folder (`.` when the app is the repository's root), whether the project runs its own CI (and then the command that checks everything), and the Node version, and keeps the answers in the project's `.copier-answers.yml`. An existing project adopts the template the same way: `uvx copier copy` in its folder, keeping its own version of each file it has changed. The project's README lists the one-time GitHub setup.
@@ -24,7 +24,7 @@ Copier asks for the project's name, the owner's name, the app's folder (`.` when
 ## How changes reach projects
 
 - **Workflows.** A project's workflows only call the shared workflows in `.github/workflows/` here, at `@main`. A change here reaches every project at once, so a shared workflow must stay compatible with the callers projects already have.
-- **Everything else** is copied into the project, and `uvx copier update` merges later changes into it. The project's `README.md` and the app's `package.json` belong to the project after the first copy, and updates leave them alone.
+- **Everything else** is copied into the project, and Copier merges later changes into it when someone runs `node scripts/update-templates.ts` there. The script comes from here, so every project has it: it runs `uvx copier update` for each template the project is made from, this one first, then each layer, committing each on its own, and stops at a conflict for a person to resolve. The project's `README.md` and the app's `package.json` belong to the project after the first copy, and updates leave them alone.
 
 ## Events
 
@@ -52,8 +52,8 @@ What the project gives them:
 
 ## Layering
 
-A template for one kind of project, such as a web app on Cloudflare, is a separate Copier template applied to the same project after this one, with its own answers file (`_answers_file` in its `copier.yml`), so each can be updated on its own. It adds its own files and puts its rules for Claude in `.claude/rules/`, which Claude Code loads like `CLAUDE.md`.
+A template for one kind of project, such as a web app on Cloudflare, is a separate Copier template applied to the same project after this one, with its own answers file (`_answers_file` in its `copier.yml`), so each can be updated on its own. The answers file must be named `.copier-answers.<name>.yml`: that is how `scripts/update-templates.ts` finds the layer, so a layer adds nothing to be updated with the rest. It adds its own files and puts its rules for Claude in `.claude/rules/`, which Claude Code loads like `CLAUDE.md`.
 
 ## Test
 
-`scripts/test-template.sh` renders a project with the default answers, and one with the app at the root and its own CI, and checks each: the workflows are valid and call the shared ones correctly (with its own CI, the callers of `fix-ci.yml` and `dependabot-after-ci.yml`, with its answers), the hook tests and `npm run check` pass, and the pre-commit hook formats staged files. CI runs it on every push.
+`scripts/test-template.sh` renders a project with the default answers, and one with the app at the root and its own CI, and checks each: the workflows are valid and call the shared ones correctly (with its own CI, the callers of `fix-ci.yml` and `dependabot-after-ci.yml`, with its answers), the hook tests and `npm run check` pass, the pre-commit hook formats staged files, and `scripts/update-templates.ts` updates a base and a layer in order, refuses a dirty tree and stops at a conflict. CI runs it on every push.
