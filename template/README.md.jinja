@@ -14,7 +14,7 @@ Commit `{{ app_path }}package-lock.json`: CI installs from it.
 
 ## One-time GitHub setup
 
-- Actions secret `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`. Claude uses it to fix failing Dependabot PRs and for the weekly docs cleanup.
+- Actions secret `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`. Claude uses it to fix failing Dependabot PRs, to fix CI that fails on `main`, and for the weekly docs cleanup.
 - Settings > Actions > General: turn on "Allow GitHub Actions to create and approve pull requests", so the docs cleanup can open its PR.
 
 ## Template

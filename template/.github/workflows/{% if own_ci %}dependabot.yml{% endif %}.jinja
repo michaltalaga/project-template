@@ -1,0 +1,30 @@
+# Each time the project's own CI (the workflow named CI) ends on a Dependabot PR, through project-template's shared
+# workflow, which also holds the security checks: the PR merges into main once CI passed on it, and goes to Claude,
+# who fixes it and merges it, when CI failed. The merge is announced (main-changed), so CI checks main. Needs the
+# Actions secret CLAUDE_CODE_OAUTH_TOKEN.
+name: Dependabot
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  dependabot:
+    uses: michaltalaga/project-template/.github/workflows/dependabot-after-ci.yml@main
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: {% raw %}${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}{% endraw %}
+    with:
+      app-dir: {{ app_dir }}
+      check-command: '{{ check_command | replace("'", "''") }}'
+{%- if claude_tools %}
+      allowed-tools: '{{ claude_tools | replace("'", "''") }}'
+{%- endif %}
+      announce: true

@@ -4,9 +4,10 @@
 # Each time: its workflows are valid and call the shared ones with the right inputs, its hook
 # tests and `npm run check` pass, its cloud environment setup runs every piece in order and goes on after
 # a failure, its pre-commit hook formats staged files, and copying the template again leaves the
-# app's package.json alone. With the defaults, also: lint tells node:test calls from forgotten awaits,
+# app's package.json alone. With its own CI, also: it gets the CI fixer and Dependabot's caller, with
+# its answers. With the defaults, also: lint tells node:test calls from forgotten awaits,
 # and neither the project nor the template holds a JavaScript file.
-# Needs node, npm, git, uv and shellcheck.
+# Needs node, npm, git, uv, jq and shellcheck.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,6 +15,8 @@ WORK_ALL=$(mktemp -d)
 trap 'rm -rf "$WORK_ALL"' EXIT
 
 step() { printf '\n== %s: %s\n' "$VARIANT" "$1"; }
+# caller_inputs <workflow>: the inputs (with:) its one job passes to a shared workflow, as JSON with sorted keys.
+caller_inputs() { uvx --quiet --with pyyaml python -I -c 'import json, sys, yaml; print(json.dumps(next(iter(yaml.safe_load(open(sys.argv[1]))["jobs"].values()))["with"], sort_keys=True, separators=(",", ":")))' "$1"; }
 
 # check_project <variant> <app_dir> <own_ci>. Its body keeps no indent, so the heredocs in it stay as they are.
 check_project() {
@@ -23,64 +26,37 @@ WORK="$WORK_ALL/$VARIANT"
 PROJECT="$WORK/project"
 if [ "$app_dir" = . ]; then APP="$PROJECT"; APP_PATH=""; else APP="$PROJECT/$app_dir"; APP_PATH="$app_dir/"; fi
 ANSWERS=(--data project_name="Template Test" --data app_dir="$app_dir" --data own_ci="$own_ci")
+# A project with its own CI: a check command and tools that need quoting in YAML.
+OWN_CHECK="npm test && npm run e2e -- --grep 'it: works'"
+OWN_TOOLS="Bash(dotnet:*),Bash(make:*)"
+if [ "$own_ci" = true ]; then ANSWERS+=(--data check_command="$OWN_CHECK" --data claude_tools="$OWN_TOOLS"); fi
 
 step "Render the template"
 uvx copier copy --quiet --defaults --vcs-ref HEAD "${ANSWERS[@]}" "$ROOT" "$PROJECT"
 
 step "The template's CI and Dependabot files come only to a project without its own CI"
-for file in .github/workflows/ci.yml .github/workflows/fix-ci.yml .github/workflows/dependabot-check.yml .github/workflows/fix-dependabot.yml .github/dependabot.yml; do
+for file in .github/workflows/ci.yml .github/workflows/dependabot-check.yml .github/workflows/fix-dependabot.yml .github/dependabot.yml; do
   if [ "$own_ci" = true ] && [ -e "$PROJECT/$file" ]; then echo "A project with its own CI got $file"; exit 1; fi
   if [ "$own_ci" = false ] && [ ! -e "$PROJECT/$file" ]; then echo "A project without its own CI has no $file"; exit 1; fi
 done
+
+step "Every project gets the CI fixer; one with its own CI, the caller of dependabot-after-ci.yml, with its answers"
+[ -e "$PROJECT/.github/workflows/fix-ci.yml" ] || { echo "No .github/workflows/fix-ci.yml"; exit 1; }
+if [ "$own_ci" = true ]; then
+  expected=$(jq -cn --arg dir "$app_dir" --arg check "$OWN_CHECK" --arg tools "$OWN_TOOLS" '{"app-dir": $dir, "setup": "project", "check-command": $check, "allowed-tools": $tools, "tests-job": ""}' | jq -cS .)
+  [ "$(caller_inputs "$PROJECT/.github/workflows/fix-ci.yml")" = "$expected" ] || { echo "fix-ci.yml's inputs: $(caller_inputs "$PROJECT/.github/workflows/fix-ci.yml")"; exit 1; }
+  expected=$(jq -cn --arg dir "$app_dir" --arg check "$OWN_CHECK" --arg tools "$OWN_TOOLS" '{"app-dir": $dir, "check-command": $check, "allowed-tools": $tools, "announce": true}' | jq -cS .)
+  [ "$(caller_inputs "$PROJECT/.github/workflows/dependabot.yml")" = "$expected" ] || { echo "dependabot.yml's inputs: $(caller_inputs "$PROJECT/.github/workflows/dependabot.yml")"; exit 1; }
+elif [ -e "$PROJECT/.github/workflows/dependabot.yml" ]; then
+  echo "A project without its own CI got .github/workflows/dependabot.yml"; exit 1
+fi
 
 step "Lint the workflows, with the shared ones wired in locally"
 LINT="$WORK/lint/.github/workflows"
 mkdir -p "$LINT"
 for file in "$ROOT"/.github/workflows/*.yml; do cp "$file" "$LINT/shared-$(basename "$file")"; done
 cp "$PROJECT"/.github/workflows/*.yml "$LINT/"
-# A project whose own CI checks pull requests: its callers of dependabot-after-ci.yml and fix-ci.yml, and its own setup action.
-cat > "$LINT/own-ci-dependabot.yml" <<'YAML'
-name: Dependabot after CI
-on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-permissions:
-  contents: read
-jobs:
-  dependabot:
-    uses: michaltalaga/project-template/.github/workflows/dependabot-after-ci.yml@main
-    permissions:
-      actions: write
-      contents: write
-      pull-requests: write
-    secrets:
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-    with:
-      check-command: npm test
-      announce: true
-YAML
-cat > "$LINT/own-ci-fix-ci.yml" <<'YAML'
-name: Fix CI
-on:
-  repository_dispatch:
-    types: [main-failed]
-permissions:
-  contents: read
-jobs:
-  fix:
-    uses: michaltalaga/project-template/.github/workflows/fix-ci.yml@main
-    permissions:
-      actions: write
-      contents: write
-      issues: write
-    secrets:
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-    with:
-      app-dir: "."
-      setup: project
-      check-command: npm test
-YAML
+# The own setup action that a project with its own CI has, which its callers run.
 mkdir -p "$WORK/lint/.github/actions/setup"
 cat > "$WORK/lint/.github/actions/setup/action.yml" <<'YAML'
 name: Set up the project

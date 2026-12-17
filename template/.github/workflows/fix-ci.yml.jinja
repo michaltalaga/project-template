@@ -1,6 +1,9 @@
 # Runs Claude Code once when CI announces that main failed its tests (main-failed), through project-template's
 # shared workflow, which also holds the security checks: Claude fixes main and announces the change, or opens an
 # issue saying why it can't. Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
+{%- if own_ci %}
+# The project's own CI announces main-failed, and its own .github/actions/setup sets up the check (the template's README).
+{%- endif %}
 name: Fix CI
 
 on:
@@ -26,3 +29,12 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: {% raw %}${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}{% endraw %}
     with:
       app-dir: {{ app_dir }}
+{%- if own_ci %}
+      setup: project
+      check-command: '{{ check_command | replace("'", "''") }}'
+{%- if claude_tools %}
+      allowed-tools: '{{ claude_tools | replace("'", "''") }}'
+{%- endif %}
+      # The project's CI names its jobs as it likes, and announces main-failed only when a check failed: any failed job counts.
+      tests-job: ""
+{%- endif %}

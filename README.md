@@ -9,7 +9,7 @@ uvx copier copy gh:michaltalaga/project-template my-project   # new project
 uvx copier update                                             # in a project: pull in this template's changes
 ```
 
-Copier asks for the project's name, the owner's name, the app's folder (`.` when the app is the repository's root), whether the project runs its own CI, and the Node version, and keeps the answers in the project's `.copier-answers.yml`. An existing project adopts the template the same way: `uvx copier copy` in its folder, keeping its own version of each file it has changed. The project's README lists the one-time GitHub setup.
+Copier asks for the project's name, the owner's name, the app's folder (`.` when the app is the repository's root), whether the project runs its own CI (and then the command that checks everything), and the Node version, and keeps the answers in the project's `.copier-answers.yml`. An existing project adopts the template the same way: `uvx copier copy` in its folder, keeping its own version of each file it has changed. The project's README lists the one-time GitHub setup.
 
 ## What a project gets
 
@@ -40,32 +40,15 @@ An event starts the workflow as `main` holds it, so a listener takes the commit 
 
 ## A project with its own CI
 
-A project whose own CI checks pull requests, rather than one Node app with `npm run check`, answers yes to Copier's question about its own CI: it then gets no `ci.yml`, CI fixer, Dependabot check, Dependabot fixer or `.github/dependabot.yml` from here, and keeps its own. Its CI listens for `main-changed` (`repository_dispatch`) as well as for pushes, and announces its result on `main` as the template's does. It can still use the shared Dependabot workflows. It calls `dependabot-after-ci.yml` each time its CI ends, in place of the Dependabot check: a Dependabot PR merges once that CI passed on it, and a failing one goes to Claude through `fix-dependabot.yml`. Either way, with `announce: true` the merge is then announced as `main-changed`; without it, the CI is started by name, as callers made before the events still expect.
+A project whose own CI checks pull requests, rather than one Node app with `npm run check`, answers yes to Copier's question about its own CI, and gives the command that checks everything and any more tools Claude needs to run it, such as `Bash(dotnet:*)`. It then gets no `ci.yml`, Dependabot check, Dependabot fixer or `.github/dependabot.yml` from here, and keeps its own. It still gets, with its answers:
 
-```yaml
-on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-permissions:
-  contents: read
-jobs:
-  dependabot:
-    uses: michaltalaga/project-template/.github/workflows/dependabot-after-ci.yml@main
-    permissions:
-      actions: write
-      contents: write
-      pull-requests: write
-    secrets:
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-    with:
-      check-command: npm test   # what Claude runs to find the failure and check its fix
-      announce: true
-```
+- `fix-ci.yml`, the CI fixer, as every project does;
+- `dependabot.yml`, which calls `dependabot-after-ci.yml` each time its CI ends, in place of the Dependabot check: a Dependabot PR merges once that CI passed on it, and a failing one goes to Claude through `fix-dependabot.yml`; the merge is then announced as `main-changed`.
 
-To have Claude fix its CI when it fails on `main`, it calls `fix-ci.yml` from a workflow of its own that listens for `main-failed` (`repository_dispatch`), with `app-dir`, `setup: project` and its `check-command`, and the permissions `actions`, `contents` and `issues: write`.
+What the project gives them:
 
-Before Claude starts, the project's own composite action at `.github/actions/setup` runs with `full: "true"`, and sets up everything `check-command` needs. `allowed-tools` lets Claude run more than npm, such as `Bash(dotnet:*)`. The project keeps its own `.github/dependabot.yml`.
+- **A CI named `CI`, in `.github/workflows/ci.yml`,** which listens for `main-changed` (`repository_dispatch`) as well as for pushes, and announces its result on `main` as the template's does: `main-failed` when a check failed, `main-passed` when all passed. Without the announcement, nothing starts the fixer.
+- **Its own composite action at `.github/actions/setup`,** which runs with `full: "true"` before Claude starts, and sets up everything the check command needs.
 
 ## Layering
 
@@ -73,4 +56,4 @@ A template for one kind of project, such as a web app on Cloudflare, is a separa
 
 ## Test
 
-`scripts/test-template.sh` renders a project with the default answers, and one with the app at the root and its own CI, and checks each: the workflows are valid and call the shared ones correctly (callers of `dependabot-after-ci.yml` and `fix-ci.yml` with the project's own setup too), the hook tests and `npm run check` pass, and the pre-commit hook formats staged files. CI runs it on every push.
+`scripts/test-template.sh` renders a project with the default answers, and one with the app at the root and its own CI, and checks each: the workflows are valid and call the shared ones correctly (with its own CI, the callers of `fix-ci.yml` and `dependabot-after-ci.yml`, with its answers), the hook tests and `npm run check` pass, and the pre-commit hook formats staged files. CI runs it on every push.

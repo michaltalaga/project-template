@@ -49,8 +49,20 @@ app_to_root:
 
 own_ci:
   type: bool
-  help: Does the project run its own CI? Then it gets no CI, CI fixer, Dependabot check, Dependabot fixer or Dependabot settings from here, and calls dependabot-after-ci.yml and fix-ci.yml itself (README)
+  help: Does the project run its own CI? Then it gets no CI, Dependabot check, Dependabot fixer or Dependabot settings from here, and its CI announces its result on main itself; the CI fixer and Dependabot's caller of dependabot-after-ci.yml still come from here (README)
   default: false
+
+check_command:
+  type: str
+  help: The command, run in the app's folder, that checks everything; Claude runs it to find a failure of CI and to check its fix
+  default: npm run check
+  when: "{{ own_ci }}"
+
+claude_tools:
+  type: str
+  help: More tools Claude may run when it fixes CI, comma-separated, such as Bash(dotnet:*); empty for none
+  default: ""
+  when: "{{ own_ci }}"
 
 node_version:
   type: str
