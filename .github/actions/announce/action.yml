@@ -1,0 +1,32 @@
+name: Announce
+description: >-
+  Tells the repository's workflows that something happened, as a repository_dispatch event they listen for, so the
+  workflow it happened in needn't know who listens. GitHub starts no workflow for what a run's own token does, such as
+  a push, but always starts the workflows that listen for this event.
+inputs:
+  event:
+    description: >-
+      What happened: main-changed (a workflow pushed to main), main-passed or main-failed (CI's result on main),
+      live-moved (the branch live moved forward)
+    required: true
+  commit:
+    description: The commit it happened to; empty for main-changed
+    default: ""
+  run:
+    description: The id of the run it happened in, for listeners that read it
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Announce ${{ inputs.event }}
+      shell: bash
+      env:
+        EVENT: ${{ inputs.event }}
+        COMMIT: ${{ inputs.commit }}
+        RUN: ${{ inputs.run }}
+        # Sending the event needs the job's permission contents: write.
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh api "repos/$GITHUB_REPOSITORY/dispatches" --silent \
+          -f event_type="$EVENT" -f "client_payload[commit]=$COMMIT" -f "client_payload[run]=$RUN"
+        echo "Announced $EVENT${COMMIT:+ for $COMMIT}." | tee -a "$GITHUB_STEP_SUMMARY"
