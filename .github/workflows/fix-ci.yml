@@ -5,11 +5,13 @@
 # passes the Actions secret CLAUDE_CODE_OAUTH_TOKEN. A caller that still listens
 # for its CI with workflow_run works too, and gets its CI started by name.
 #
-# Security: this has secrets and a write token, so it only runs for a CI run of
-# the default branch of the project's own repository, started by a push, by hand
-# or by an announcement: only people and workflows that may write to the
-# repository start those, or send an announcement. A pull request's run, or a
-# fork's, never reaches Claude.
+# Security: this has secrets and a write token, so it only runs for a check of
+# the default branch of the project's own repository, started by a push, by hand,
+# by an announcement or on a schedule: only people and workflows that may write
+# to the repository start those, send an announcement, or set a schedule, which
+# runs as the default branch has it. A pull request's run, or a fork's, never
+# reaches Claude. The check is CI, or another check of main that announces its
+# failure, such as a nightly one.
 #
 # Claude tries once per broken commit. When CI fails on a commit of the fixer's
 # own, it opens an issue instead of trying again, so it never loops.
@@ -31,7 +33,7 @@ on:
         type: string
         default: npm run check
       ci-workflow:
-        description: The project's CI workflow file, whose passing runs Claude compares with; a caller on workflow_run also has it started after a fix
+        description: The project's CI workflow file, which a caller on workflow_run has started after a fix
         type: string
         default: ci.yml
       tests-job:
@@ -86,9 +88,9 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '
             "sha=\(.head_sha)", "branch=\(.head_branch)", "url=\(.html_url)", "workflow=\(.workflow_id)",
             "author=\(.head_commit.author.email)", "event=\(.event)"' >> "$GITHUB_OUTPUT"
-      # Claude starts only when the tests failed, on a run of the default branch started by a push, by hand or by
-      # an announcement, on the newest run of CI there (a later one tells whether main is still broken), and on a
-      # commit that isn't its own.
+      # Claude starts only when the tests failed, on a run of the default branch started by a push, by hand, by
+      # an announcement or on a schedule, on the newest run of that workflow there (a later one tells whether main
+      # is still broken), and on a commit that isn't its own.
       - name: Should Claude fix it?
         id: gate
         env:
@@ -101,8 +103,8 @@ jobs:
             | jq --arg suffix "$TESTS_JOB" '[.jobs[] | select(.name | endswith($suffix)) | .conclusion] | any(. == "failure")')
           newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW_ID/runs?branch=$BRANCH&per_page=1" --jq '.workflow_runs[0].id')
           own=false; [ "$HEAD_AUTHOR" = "$BOT_EMAIL" ] && own=true
-          started=false; case "$EVENT" in push|workflow_dispatch|repository_dispatch) started=true ;; esac
-          echo "tests failed: $failed; branch: $BRANCH, started by $EVENT; newest run of CI: $newest (this one: $RUN_ID); the fixer's own commit: $own"
+          started=false; case "$EVENT" in push|workflow_dispatch|repository_dispatch|schedule) started=true ;; esac
+          echo "tests failed: $failed; branch: $BRANCH, started by $EVENT; newest run of its workflow: $newest (this one: $RUN_ID); the fixer's own commit: $own"
           fix=false; report=false
           if [ "$failed" = true ] && [ "$BRANCH" = "$DEFAULT_BRANCH" ] && [ "$started" = true ] && [ "$newest" = "$RUN_ID" ]; then
             if [ "$own" = true ]; then report=true; else fix=true; fi
@@ -163,8 +165,8 @@ jobs:
             ## Steps
 
             1. See what failed: `gh run view ${{ env.RUN_ID }} --log-failed`.
-            2. Find the commit that broke it: the commits since the last run of CI on this branch that passed
-               (`gh run list --workflow ${{ inputs.ci-workflow }} --branch ${{ steps.run.outputs.branch }} --status success --limit 1`,
+            2. Find the commit that broke it: the commits since the last run of this workflow on this branch that passed
+               (`gh run list --workflow ${{ steps.run.outputs.workflow }} --branch ${{ steps.run.outputs.branch }} --status success --limit 1`,
                then `git log <its commit>..HEAD`), and what each meant to do.
             3. Reproduce it in `${{ inputs.app-dir }}/`: run only what failed first, then `${{ inputs.check-command }}`.
                If it passes here, the failure depends on chance or timing: make that test reliable if the

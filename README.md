@@ -33,7 +33,7 @@ GitHub starts no workflow for what a run does with its own token, such as a push
 | Event | Announced by | Means |
 | --- | --- | --- |
 | `main-changed` | a workflow that pushed or merged into `main` (the fixers, the Dependabot merge) | CI should test `main`. CI listens for it as well as for pushes. |
-| `main-passed`, `main-failed` | CI's last job, on `main` | CI's result, with the commit and the run. Fix CI listens for `main-failed`; a template layered on top may listen for `main-passed`, such as to deploy. |
+| `main-passed`, `main-failed` | CI's last job, on `main`; `main-failed` also by any other check of `main` that fails, such as a nightly one | The result, with the commit and the run. Fix CI listens for `main-failed`; a template layered on top may listen for `main-passed`, such as to deploy. |
 | `live-moved` | whatever moves a branch `live` forward | The commit now live, for workflows that follow a deploy, such as a release. |
 
 An event starts the workflow as `main` holds it, so a listener takes the commit from the event, not from the run. Only those who may push to the repository can send one.
