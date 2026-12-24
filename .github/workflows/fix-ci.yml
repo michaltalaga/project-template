@@ -126,11 +126,16 @@ jobs:
         with:
           ref: ${{ steps.run.outputs.branch }}
           fetch-depth: 0
+      # Claude starts even when the setup fails: what broke may be the install itself, such as a lock file npm refuses.
       - if: steps.gate.outputs.fix == 'true' && inputs.setup == 'node-app'
+        id: setup_app
+        continue-on-error: true
         uses: michaltalaga/project-template/.github/actions/setup-node-app@main
         with:
           app-dir: ${{ inputs.app-dir }}
       - if: steps.gate.outputs.fix == 'true' && inputs.setup == 'project'
+        id: setup_project
+        continue-on-error: true
         uses: ./.github/actions/setup
         with:
           full: "true"
@@ -159,8 +164,8 @@ jobs:
 
             You run in GitHub Actions. CI failed on `${{ steps.run.outputs.branch }}` at commit
             ${{ steps.run.outputs.sha }}, in run ${{ env.RUN_ID }}
-            (${{ steps.run.outputs.url }}). The branch is checked out, and the project's tools and
-            dependencies are set up. Follow `CLAUDE.md` and the rules it loads, as any session does.
+            (${{ steps.run.outputs.url }}). The branch is checked out. ${{ (steps.setup_app.outcome == 'failure' || steps.setup_project.outcome == 'failure') && 'Setting the project up failed, such as installing its packages, so that may be what broke: start there, and set it up yourself once it is fixed.' || 'The project tools and dependencies are set up.' }}
+            Follow `CLAUDE.md` and the rules it loads, as any session does.
 
             ## Steps
 
