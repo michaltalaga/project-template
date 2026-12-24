@@ -7,7 +7,7 @@
 # app's package.json alone. With its own CI, also: it gets the CI fixer and Dependabot's caller, with
 # its answers. With the defaults, also: a newer commit cancels the CI run of an older one; lint tells node:test calls from forgotten awaits,
 # and neither the project nor the template holds a JavaScript file. Then: the CI fixer announces only fixes of its own that
-# it pushed; and in a project made from two
+# it pushed; an announcement carries the commit's title; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
 # its own, refuses a working tree with changes, and stops at a conflict.
 # Needs node, npm, git, uv, jq and shellcheck.
@@ -204,6 +204,29 @@ commit_as "$FIX/fixer" "$BOT"
 [ "$(announces)" = no ] || { echo "It announced a fix that it didn't push"; exit 1; }
 git -C "$FIX/fixer" push --quiet origin main
 [ "$(announces)" = yes ] || { echo "It didn't announce the fix it pushed"; exit 1; }
+
+VARIANT=announce
+ANNOUNCE="$WORK_ALL/announce"
+mkdir -p "$ANNOUNCE/bin"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][0]["run"])' "$ROOT/.github/actions/announce/action.yml" > "$ANNOUNCE/run.sh"
+# A stand-in for gh: it gives the commit's title, or fails to when TITLE is empty, and writes down the event sent.
+cat > "$ANNOUNCE/bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$2" in
+  */commits/*) if [ -n "$TITLE" ]; then echo "$TITLE"; else echo '{"message":"Not Found"}'; exit 1; fi ;;
+  */dispatches) printf '%s\n' "$@" > "$SENT" ;;
+esac
+SH
+chmod +x "$ANNOUNCE/bin/gh"
+# announced <title>: the title the event carries when GitHub gives this one for the commit.
+announced() {
+  rm -f "$ANNOUNCE/sent"
+  PATH="$ANNOUNCE/bin:$PATH" TITLE="$1" SENT="$ANNOUNCE/sent" EVENT=main-changed COMMIT="" RUN="" GITHUB_REPOSITORY=owner/name GITHUB_STEP_SUMMARY=/dev/null bash -e "$ANNOUNCE/run.sh" > /dev/null
+  sed -n 's/^client_payload\[title\]=//p' "$ANNOUNCE/sent"
+}
+step "An announcement carries the commit's title, and is sent without one too"
+[ "$(announced "Fix it: \"quoted\" & all")" = 'Fix it: "quoted" & all' ] || { echo "The title came out as: $(announced "Fix it: \"quoted\" & all")"; exit 1; }
+[ -z "$(announced "")" ] && [ -s "$ANNOUNCE/sent" ] || { echo "Without a title, the event wasn't sent, or not without one"; exit 1; }
 
 VARIANT=update-templates
 UPDATE="$WORK_ALL/update-templates"

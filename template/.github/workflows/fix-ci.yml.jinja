@@ -5,6 +5,8 @@
 # The project's own CI announces main-failed, and its own .github/actions/setup sets up the check (the template's README).
 {%- endif %}
 name: Fix CI
+# In the Actions list, a run says what it does, not the name of the event that started it.
+run-name: "{% raw %}${{ github.event.action == 'main-failed' && 'CI failed, Claude fixes it' || 'CI passed, nothing to fix' }}: ${{ github.event.client_payload.title || github.event.client_payload.commit }}{% endraw %}"
 
 on:
   repository_dispatch:

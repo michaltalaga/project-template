@@ -36,7 +36,7 @@ GitHub starts no workflow for what a run does with its own token, such as a push
 | `main-passed`, `main-failed` | CI's last job, on `main`; `main-failed` also by any other check of `main` that fails, such as a nightly one | The result, with the commit and the run. Fix CI listens for `main-failed` to start, and for both to stop the fix of an older commit; a template layered on top may listen for `main-passed`, such as to deploy. |
 | `live-moved` | whatever moves a branch `live` forward | The commit now live, for workflows that follow a deploy, such as a release. |
 
-An event starts the workflow as `main` holds it, so a listener takes the commit from the event, not from the run. Only those who may push to the repository can send one.
+An event starts the workflow as `main` holds it, so a listener takes the commit from the event, not from the run. GitHub names such a run after the event, which says little in the Actions list (a finished fix showed as `main-failed` with a green tick), so the event also carries the commit's title, and a listener sets a `run-name` that says what it does. Only those who may push to the repository can send one.
 
 ## A project with its own CI
 

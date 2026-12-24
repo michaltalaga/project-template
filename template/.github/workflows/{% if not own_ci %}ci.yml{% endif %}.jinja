@@ -7,6 +7,8 @@
 # The result on main is announced (main-passed or main-failed) for the workflows that listen for it; CI knows none of them.
 # By hand: Actions > CI > Run workflow, on main.
 name: CI
+# A run is named after its commit in the Actions list: GitHub does it for a push, where this is empty, but not for an announced change.
+run-name: "{% raw %}${{ github.event.client_payload.title }}{% endraw %}"
 
 on:
   push:

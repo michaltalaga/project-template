@@ -27,6 +27,8 @@ runs:
         # Sending the event needs the job's permission contents: write.
         GH_TOKEN: ${{ github.token }}
       run: |
+        # The commit's first line, by which listeners name their runs in the Actions list. Without it, the event still goes.
+        title=$(gh api "repos/$GITHUB_REPOSITORY/commits/${COMMIT:-HEAD}" --jq '.commit.message | split("\n")[0]') || title=""
         gh api "repos/$GITHUB_REPOSITORY/dispatches" --silent \
-          -f event_type="$EVENT" -f "client_payload[commit]=$COMMIT" -f "client_payload[run]=$RUN"
+          -f event_type="$EVENT" -f "client_payload[commit]=$COMMIT" -f "client_payload[run]=$RUN" -f "client_payload[title]=$title"
         echo "Announced $EVENT${COMMIT:+ for $COMMIT}." | tee -a "$GITHUB_STEP_SUMMARY"
