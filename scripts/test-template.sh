@@ -167,9 +167,20 @@ js=$( (git -C "$ROOT" ls-files; git -C "$PROJECT" ls-files) | grep -E '\.(js|mjs
 VARIANT=fix-ci
 FIX="$WORK_ALL/fix-ci"
 mkdir -p "$FIX"
+FIXER="$ROOT/.github/workflows/fix-ci.yml"
+step "The CI fixer knows its own commits: by the email Claude's action makes of the id and the name it is given"
+uvx --quiet --with pyyaml python -I -c '
+import sys, yaml
+workflow = yaml.safe_load(open(sys.argv[1]))
+env = workflow["env"]
+given = next(step["with"] for step in workflow["jobs"]["fix"]["steps"] if step.get("uses", "").startswith("anthropics/claude-code-action@"))
+if (given.get("bot_id"), given.get("bot_name")) != ("${{ env.BOT_ID }}", "${{ env.BOT_NAME }}"): sys.exit("The action is not given BOT_ID and BOT_NAME")
+if env["BOT_EMAIL"] != "%s+%s@users.noreply.github.com" % (env["BOT_ID"], env["BOT_NAME"]): sys.exit("BOT_EMAIL is not the email of BOT_ID and BOT_NAME")
+' "$FIXER"
+
 step "The CI fixer announces a fix only when it pushed a commit of its own"
-uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["fix"]["steps"] if step.get("id") == "pushed"))' "$ROOT/.github/workflows/fix-ci.yml" > "$FIX/pushed.sh"
-BOT="41898282+github-actions[bot]@users.noreply.github.com"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["fix"]["steps"] if step.get("id") == "pushed"))' "$FIXER" > "$FIX/pushed.sh"
+BOT=$(workflow_part "$FIXER" env | jq -r .BOT_EMAIL)
 commit_as() { git -C "$1" -c user.name=test -c user.email="$2" commit --quiet --allow-empty -m "By $2"; }
 git init --quiet --bare --initial-branch main "$FIX/origin.git"
 git clone --quiet "$FIX/origin.git" "$FIX/person" 2> /dev/null

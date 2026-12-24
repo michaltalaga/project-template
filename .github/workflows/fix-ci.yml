@@ -54,9 +54,11 @@ permissions:
   contents: read
 
 env:
-  # How git and GitHub name the commits this workflow makes.
-  BOT_NAME: github-actions[bot]
-  BOT_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+  # Whose name Claude's commits carry: the action below sets git's user from the id and the name, whatever git was told
+  # before, and the email it makes of them tells the fixer's own commits from anyone else's.
+  BOT_ID: "41898282"
+  BOT_NAME: claude[bot]
+  BOT_EMAIL: 41898282+claude[bot]@users.noreply.github.com
 
 jobs:
   fix:
@@ -142,12 +144,9 @@ jobs:
         with:
           full: "true"
       - if: steps.gate.outputs.fix == 'true'
-        name: Configure git
+        name: Where main stands before the fix
         id: git
-        run: |
-          git config user.name "$BOT_NAME"
-          git config user.email "$BOT_EMAIL"
-          echo "before=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: echo "before=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - if: steps.gate.outputs.fix == 'true'
         name: Claude fixes main
         uses: anthropics/claude-code-action@v1
@@ -156,6 +155,8 @@ jobs:
           github_token: ${{ github.token }}
           # CI that a workflow started on main, such as after a Dependabot merge, has a bot as its actor.
           allowed_bots: "dependabot[bot],github-actions[bot]"
+          bot_id: ${{ env.BOT_ID }}
+          bot_name: ${{ env.BOT_NAME }}
           # Claude's steps, commands and refusals go to the run's summary page.
           display_report: true
           claude_args: |
