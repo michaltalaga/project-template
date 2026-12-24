@@ -63,10 +63,11 @@ jobs:
         run: npm run "$SCRIPT"
 
   check:
-    # fix-dependabot.yml and fix-ci.yml find this job by its name: it fails when any part failed.
+    # fix-dependabot.yml and fix-ci.yml find this job by its name: it fails when any part failed. In a run that a newer
+    # commit cancelled it doesn't run at all, so no fixer takes that run for a failure.
     name: Tests
     needs: part
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

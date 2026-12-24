@@ -5,7 +5,7 @@
 # tests and `npm run check` pass, its cloud environment setup runs every piece in order and goes on after
 # a failure, its pre-commit hook formats staged files, and copying the template again leaves the
 # app's package.json alone. With its own CI, also: it gets the CI fixer and Dependabot's caller, with
-# its answers. With the defaults, also: lint tells node:test calls from forgotten awaits,
+# its answers. With the defaults, also: a newer commit cancels the CI run of an older one; lint tells node:test calls from forgotten awaits,
 # and neither the project nor the template holds a JavaScript file. Then, in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
 # its own, refuses a working tree with changes, and stops at a conflict.
@@ -19,6 +19,9 @@ trap 'rm -rf "$WORK_ALL"' EXIT
 step() { printf '\n== %s: %s\n' "$VARIANT" "$1"; }
 # caller_inputs <workflow>: the inputs (with:) its one job passes to a shared workflow, as JSON with sorted keys.
 caller_inputs() { uvx --quiet --with pyyaml python -I -c 'import json, sys, yaml; print(json.dumps(next(iter(yaml.safe_load(open(sys.argv[1]))["jobs"].values()))["with"], sort_keys=True, separators=(",", ":")))' "$1"; }
+
+# workflow_part <workflow> <key>: what a workflow holds under a top-level key, as JSON with sorted keys.
+workflow_part() { uvx --quiet --with pyyaml python -I -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1])).get(sys.argv[2]), sort_keys=True, separators=(",", ":")))' "$1" "$2"; }
 
 # check_project <variant> <app_dir> <own_ci>. Its body keeps no indent, so the heredocs in it stay as they are.
 check_project() {
@@ -52,6 +55,14 @@ if [ "$own_ci" = true ]; then
 elif [ -e "$PROJECT/.github/workflows/dependabot.yml" ]; then
   echo "A project without its own CI got .github/workflows/dependabot.yml"; exit 1
 fi
+
+step "A newer commit cancels the CI run of an older one, and nothing goes on in a cancelled run"
+if [ "$own_ci" = false ]; then
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(workflow_part "$PROJECT/.github/workflows/ci.yml" concurrency)" = '{"cancel-in-progress":true,"group":"ci-${{ github.ref }}"}' ] || { echo "ci.yml's concurrency: $(workflow_part "$PROJECT/.github/workflows/ci.yml" concurrency)"; exit 1; }
+fi
+# A job on always() also runs once its run is cancelled, and then takes the parts that were cancelled for failures.
+if grep -nE '^ *if:.*always\(\)' "$ROOT"/.github/workflows/*.yml "$PROJECT"/.github/workflows/*.yml; then echo "Use !cancelled() in place of always()"; exit 1; fi
 
 step "Lint the workflows, with the shared ones wired in locally"
 LINT="$WORK/lint/.github/workflows"
