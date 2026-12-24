@@ -11,6 +11,10 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    ignore:
+      # Its package for Intel Macs was pulled from npm, so npm ci refuses a lock file that names it.
+      - dependency-name: dprint
+        versions: ["0.67.1"]
     groups:
       # Patch and minor updates come as one PR. Majors come one PR each.
       patch-and-minor:

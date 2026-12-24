@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Renders the template into temporary folders and checks that each new project works: once with
 # the default answers, and once with the app at the repository's root and a CI of the project's own.
-# Each time: its workflows are valid and call the shared ones with the right inputs, its hook
+# Each time: its workflows are valid and call the shared ones with the right inputs, npm ci takes its lock file, its hook
 # tests and `npm run check` pass, its cloud environment setup runs every piece in order and goes on after
 # a failure, its pre-commit hook formats staged files, and copying the template again leaves the
 # app's package.json alone. With its own CI, also: it gets the CI fixer and Dependabot's caller, with
@@ -83,6 +83,9 @@ git -C "$WORK/lint" init --quiet
 step "Install the app"
 git -C "$PROJECT" init --quiet --initial-branch main
 (cd "$APP" && npm install --no-audit --no-fund --loglevel error)
+
+step "npm ci takes the lock file npm install wrote, as CI and the fixers install from it"
+(cd "$APP" && npm ci --no-audit --no-fund --loglevel error)
 
 step "The cloud environment setup runs every piece in order, and goes on after one fails"
 SETUP_LOG="$WORK/setup.log"
