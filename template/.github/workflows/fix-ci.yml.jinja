@@ -8,12 +8,13 @@ name: Fix CI
 
 on:
   repository_dispatch:
-    types: [main-failed]
+    types: [main-failed, main-passed]
 
-# One fix at a time: a later failure waits, and then finds whether main is still broken.
+# One fix at a time, for the newest result: once a newer commit passes there is nothing left to fix (main-passed starts
+# nothing, it only ends the fix under way), and one that fails is fixed in place of the older.
 concurrency:
   group: fix-ci
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read

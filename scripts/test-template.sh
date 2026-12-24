@@ -6,7 +6,8 @@
 # a failure, its pre-commit hook formats staged files, and copying the template again leaves the
 # app's package.json alone. With its own CI, also: it gets the CI fixer and Dependabot's caller, with
 # its answers. With the defaults, also: a newer commit cancels the CI run of an older one; lint tells node:test calls from forgotten awaits,
-# and neither the project nor the template holds a JavaScript file. Then, in a project made from two
+# and neither the project nor the template holds a JavaScript file. Then: the CI fixer announces only fixes of its own that
+# it pushed; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
 # its own, refuses a working tree with changes, and stops at a conflict.
 # Needs node, npm, git, uv, jq and shellcheck.
@@ -62,7 +63,11 @@ if [ "$own_ci" = false ]; then
   [ "$(workflow_part "$PROJECT/.github/workflows/ci.yml" concurrency)" = '{"cancel-in-progress":true,"group":"ci-${{ github.ref }}"}' ] || { echo "ci.yml's concurrency: $(workflow_part "$PROJECT/.github/workflows/ci.yml" concurrency)"; exit 1; }
 fi
 # A job on always() also runs once its run is cancelled, and then takes the parts that were cancelled for failures.
-if grep -nE '^ *if:.*always\(\)' "$ROOT"/.github/workflows/*.yml "$PROJECT"/.github/workflows/*.yml; then echo "Use !cancelled() in place of always()"; exit 1; fi
+if grep -nE '^    if:.*always\(\)' "$ROOT"/.github/workflows/*.yml "$PROJECT"/.github/workflows/*.yml; then echo "Use !cancelled() in place of always()"; exit 1; fi
+
+step "A newer result of CI ends the fix under way, and starts one only when it failed"
+[ "$(workflow_part "$PROJECT/.github/workflows/fix-ci.yml" concurrency)" = '{"cancel-in-progress":true,"group":"fix-ci"}' ] || { echo "fix-ci.yml's concurrency: $(workflow_part "$PROJECT/.github/workflows/fix-ci.yml" concurrency)"; exit 1; }
+grep -qF 'types: [main-failed, main-passed]' "$PROJECT/.github/workflows/fix-ci.yml" || { echo "fix-ci.yml doesn't listen for both results of CI"; exit 1; }
 
 step "Lint the workflows, with the shared ones wired in locally"
 LINT="$WORK/lint/.github/workflows"
@@ -158,6 +163,36 @@ rm -rf "$LINT_DIR"
 step "No JavaScript files, in the template or the project"
 js=$( (git -C "$ROOT" ls-files; git -C "$PROJECT" ls-files) | grep -E '\.(js|mjs|cjs)(\.jinja)?$' || true)
 [ -z "$js" ] || { echo "JavaScript files: $js"; exit 1; }
+
+VARIANT=fix-ci
+FIX="$WORK_ALL/fix-ci"
+mkdir -p "$FIX"
+step "The CI fixer announces a fix only when it pushed a commit of its own"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["fix"]["steps"] if step.get("id") == "pushed"))' "$ROOT/.github/workflows/fix-ci.yml" > "$FIX/pushed.sh"
+BOT="41898282+github-actions[bot]@users.noreply.github.com"
+commit_as() { git -C "$1" -c user.name=test -c user.email="$2" commit --quiet --allow-empty -m "By $2"; }
+git init --quiet --bare --initial-branch main "$FIX/origin.git"
+git clone --quiet "$FIX/origin.git" "$FIX/person" 2> /dev/null
+git -C "$FIX/person" switch --quiet --orphan main
+commit_as "$FIX/person" person@example.com
+git -C "$FIX/person" push --quiet origin main
+git clone --quiet "$FIX/origin.git" "$FIX/fixer"
+before=$(git -C "$FIX/fixer" rev-parse HEAD)
+# announces: what the step says of the fixer's folder as it is now, "yes" or "no".
+announces() {
+  : > "$FIX/output"
+  (cd "$FIX/fixer" && BRANCH=main BEFORE="$before" BOT_EMAIL="$BOT" GITHUB_EVENT_NAME=repository_dispatch GITHUB_OUTPUT="$FIX/output" bash -e "$FIX/pushed.sh" > /dev/null)
+  if grep -qx announce=true "$FIX/output"; then echo yes; else echo no; fi
+}
+[ "$(announces)" = no ] || { echo "It announced a fix when there was no commit"; exit 1; }
+commit_as "$FIX/person" person@example.com
+git -C "$FIX/person" push --quiet origin main
+git -C "$FIX/fixer" pull --quiet
+[ "$(announces)" = no ] || { echo "It announced a commit of someone else's as its fix"; exit 1; }
+commit_as "$FIX/fixer" "$BOT"
+[ "$(announces)" = no ] || { echo "It announced a fix that it didn't push"; exit 1; }
+git -C "$FIX/fixer" push --quiet origin main
+[ "$(announces)" = yes ] || { echo "It didn't announce the fix it pushed"; exit 1; }
 
 VARIANT=update-templates
 UPDATE="$WORK_ALL/update-templates"

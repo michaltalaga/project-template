@@ -71,6 +71,7 @@ Nothing is done until it is tested. Every change is covered by tests in the same
 {%- if not own_ci %}
 - A newer push to `main` cancels the CI run of an older one, so a cancelled run is no failure: the newest run tells whether `main` works.
 {%- endif %}
+- When CI fails on `main`, the workflow "Fix CI" has Claude fix it, so two don't fix the same failure: if your own push broke `main`, cancel that run and fix it yourself, as you know what you meant; otherwise leave it to Fix CI.
 
 ## Documentation
 

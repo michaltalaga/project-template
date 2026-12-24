@@ -16,7 +16,7 @@ Copier asks for the project's name, the owner's name, the app's folder (`.` when
 - Rules for Claude in `CLAUDE.md`: how we work, clean code, TypeScript only, the provider model, hooks, tests and docs.
 - Shared memory in `docs/memory.md`, and a Claude Code hook that blocks Claude's machine-local memory so notes land there.
 - A Claude Code hook that formats (dprint, with no line length limit) and lint-fixes (oxlint) every file Claude edits in the app, and a pre-commit hook that does the same.
-- CI that runs the full check on every push to `main`, except one that changes only Markdown outside the app. An app whose check is slow splits it into `ci:<part>` scripts, which run on several machines at once. A newer push cancels the run of an older one. When it fails, Claude tries once to fix `main`, and opens an issue when it can't.
+- CI that runs the full check on every push to `main`, except one that changes only Markdown outside the app. An app whose check is slow splits it into `ci:<part>` scripts, which run on several machines at once. A newer push cancels the run of an older one. When it fails, Claude tries once to fix `main`, until a newer commit is tested, and opens an issue when it can't.
 - Workflows that hand work on by events (below), so none of them names another.
 - Dependabot, for versions at least a week old, whose PRs merge when the check passes; when it fails, Claude tries to fix the PR.
 - A weekly docs cleanup by Claude, as one PR for the owner to review.
@@ -33,7 +33,7 @@ GitHub starts no workflow for what a run does with its own token, such as a push
 | Event | Announced by | Means |
 | --- | --- | --- |
 | `main-changed` | a workflow that pushed or merged into `main` (the fixers, the Dependabot merge) | CI should test `main`. CI listens for it as well as for pushes. |
-| `main-passed`, `main-failed` | CI's last job, on `main`; `main-failed` also by any other check of `main` that fails, such as a nightly one | The result, with the commit and the run. Fix CI listens for `main-failed`; a template layered on top may listen for `main-passed`, such as to deploy. |
+| `main-passed`, `main-failed` | CI's last job, on `main`; `main-failed` also by any other check of `main` that fails, such as a nightly one | The result, with the commit and the run. Fix CI listens for `main-failed` to start, and for both to stop the fix of an older commit; a template layered on top may listen for `main-passed`, such as to deploy. |
 | `live-moved` | whatever moves a branch `live` forward | The commit now live, for workflows that follow a deploy, such as a release. |
 
 An event starts the workflow as `main` holds it, so a listener takes the commit from the event, not from the run. Only those who may push to the repository can send one.
