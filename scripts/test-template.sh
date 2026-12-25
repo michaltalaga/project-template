@@ -7,7 +7,7 @@
 # app's package.json alone. With its own CI, also: it gets the CI fixer and Dependabot's caller, with
 # its answers. With the defaults, also: a newer commit cancels the CI run of an older one; lint tells node:test calls from forgotten awaits,
 # and neither the project nor the template holds a JavaScript file. Then: the CI fixer announces only fixes of its own that
-# it pushed; an announcement carries the commit's title; and in a project made from two
+# it pushed, and closes its issues once the check they tell of passes; an announcement carries the commit's title; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
 # its own, refuses a working tree with changes, and stops at a conflict.
 # Needs node, npm, git, uv, jq and shellcheck.
@@ -204,6 +204,30 @@ commit_as "$FIX/fixer" "$BOT"
 [ "$(announces)" = no ] || { echo "It announced a fix that it didn't push"; exit 1; }
 git -C "$FIX/fixer" push --quiet origin main
 [ "$(announces)" = yes ] || { echo "It didn't announce the fix it pushed"; exit 1; }
+
+step "A check that passes closes the CI fixer's issues about it, and no others"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["close-issues"]["steps"] if step.get("id") == "close"))' "$FIXER" > "$FIX/close.sh"
+mkdir -p "$FIX/bin"
+# A stand-in for gh: run 7 is of workflow 11, issues 1 and 4 tell of that one, and it writes down each issue closed.
+cat > "$FIX/bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "api "*/actions/runs/7) echo '{"workflow_id":11,"name":"CI","head_sha":"0123456789","html_url":"https://example.com/7"}' ;;
+  "api "*/issues\?*) echo '[{"number":1,"body":"Why.\n<!-- failing check: 11 -->"},{"number":2,"body":"Another check.\n<!-- failing check: 112 -->"},{"number":3,"body":null},{"number":4,"body":"<!-- failing check: 11 -->\n"},{"number":5,"body":"<!-- failing check: 11 -->","pull_request":{}}]' ;;
+  "issue close") echo "$3" >> "$CLOSED" ;;
+  *) echo "Unexpected: gh $*" >&2; exit 1 ;;
+esac
+SH
+chmod +x "$FIX/bin/gh"
+# closed <run>: the issues closed when that run is announced as passed.
+closed() {
+  : > "$FIX/closed"
+  PATH="$FIX/bin:$PATH" CLOSED="$FIX/closed" RUN_ID="$1" GITHUB_REPOSITORY=owner/name bash -e "$FIX/close.sh" > /dev/null
+  tr '\n' ' ' < "$FIX/closed"
+}
+[ "$(closed 7)" = "1 4 " ] || { echo "It closed: $(closed 7)"; exit 1; }
+[ -z "$(closed "")" ] || { echo "It closed issues when the event named no run"; exit 1; }
+[ "$(grep -c '<!-- failing check: ' "$FIXER")" = 3 ] || { echo "The mark is not in all three places: both kinds of issue, and where they are closed"; exit 1; }
 
 VARIANT=announce
 ANNOUNCE="$WORK_ALL/announce"

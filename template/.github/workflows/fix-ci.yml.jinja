@@ -1,6 +1,6 @@
 # Runs Claude Code once when CI announces that main failed its tests (main-failed), through project-template's
 # shared workflow, which also holds the security checks: Claude fixes main and announces the change, or opens an
-# issue saying why it can't. Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
+# issue saying why it can't, and closes it once CI passes again (main-passed). Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
 {%- if own_ci %}
 # The project's own CI announces main-failed, and its own .github/actions/setup sets up the check (the template's README).
 {%- endif %}
@@ -12,8 +12,8 @@ on:
   repository_dispatch:
     types: [main-failed, main-passed]
 
-# One fix at a time, for the newest result: once a newer commit passes there is nothing left to fix (main-passed starts
-# nothing, it only ends the fix under way), and one that fails is fixed in place of the older.
+# One fix at a time, for the newest result: once a newer commit passes there is nothing left to fix (main-passed ends
+# the fix under way and closes the issues about it), and one that fails is fixed in place of the older.
 concurrency:
   group: fix-ci
   cancel-in-progress: true
