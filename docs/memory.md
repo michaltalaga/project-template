@@ -15,3 +15,4 @@ Lasting decisions and hard-won facts about this template repository, one line ea
 - The app's dprint is 0.66.3: 0.67.1's package for Intel Macs was pulled from npm, and the npm of Node 26 then refuses in `npm ci` a lock file written for 0.67.1, even on Linux; 0.67.2 has every build (checked 2026-12-24).
 - The docs cleanup takes no project-specific instructions as an input: a project's `CLAUDE.md` and `.claude/rules/` say what its docs hold, where they live and how they are kept, and the cleanup follows them over its own steps.
 - Issues that Fix CI opens close themselves once their check passes again, and a failure that returns reopens its issue (Michal, 2026-12-25): one project had gathered 12, eight of them about one test, all fixed long before.
+- No workflow deletes old branches (Michal, 2026-12-25, after a weekly one was put to him twice): sessions shouldn't leave any in the first place, and he removes the rare one by hand.
