@@ -34,12 +34,14 @@ GitHub starts no workflow for what a run does with its own token, such as a push
 | Event | Announced by | Means |
 | --- | --- | --- |
 | `main-changed` | a workflow that pushed or merged into `main` (the fixers, the Dependabot merge) | CI should test `main`. CI listens for it as well as for pushes. |
-| `main-passed`, `main-failed` | CI's last job, on `main`; `main-failed` also by any other check of `main` that fails, such as a nightly one | The result, with the commit and the run. Fix CI listens for `main-failed` to start, for both to stop the fix of an older commit, and for `main-passed` to close the issues it opened about that check; a template layered on top may listen for `main-passed`, such as to deploy. |
+| `main-passed`, `main-failed` | CI's last job, on `main`; `main-failed` also by any other check of `main` that fails, such as a nightly one | The result, with the commit and the run. Fix CI listens for `main-failed`; a template layered on top may listen for `main-passed`, such as to deploy. |
 | `branch-changed` | a workflow that pushed to a branch `to-main/<topic>` (the CI fixer) | It should be tested and merged. `into-main.yml` listens for it as well as for pushes. |
-| `branch-merged`, `branch-failed` | `into-main.yml` | What became of such a branch, with its name. Fix CI listens for both, as for CI's results on `main`. A merge is also announced as `main-passed` when `main` is now the very commit that passed, or as `main-changed` when it was merged with newer work. |
+| `branch-merged`, `branch-failed` | `into-main.yml` | What became of such a branch, with its name. Fix CI listens for `branch-failed`. A merge is also announced as `main-passed` when `main` is now the very commit that passed, or as `main-changed` when it was merged with newer work. |
 | `live-moved` | whatever moves a branch `live` forward | The commit now live, for workflows that follow a deploy, such as a release. |
 
 An event starts the workflow as `main` holds it, so a listener takes the commit from the event, not from the run. GitHub names such a run after the event, which says little in the Actions list (a finished fix showed as `main-failed` with a green tick), so the event also carries the commit's title, and a listener sets a `run-name` that says what it does. Only those who may push to the repository can send one.
+
+An event also puts a run of each listener in the Actions list, so Fix CI listens only for failures: started by every pass too, it seemed to be at work all day while nothing failed. What a pass leaves to do, the run that passed does itself, in its job "Clean up after failures": that job is in Fix CI's concurrency group, so it ends a fix still under way, and closes the issues about that check with the shared action `.github/actions/close-issues`. Any other check of `main` whose failures are announced, such as a nightly one, needs such a job too.
 
 ## A project with its own CI
 
@@ -50,7 +52,7 @@ A project whose own CI checks pull requests, rather than one Node app with `npm 
 
 What the project gives them:
 
-- **A CI named `CI`, in `.github/workflows/ci.yml`,** which listens for `main-changed` (`repository_dispatch`) as well as for pushes, and announces its result on `main` as the template's does: `main-failed` when a check failed, `main-passed` when all passed. Without the announcement, nothing starts the fixer.
+- **A CI named `CI`, in `.github/workflows/ci.yml`,** which listens for `main-changed` (`repository_dispatch`) as well as for pushes, and announces its result on `main` as the template's does: `main-failed` when a check failed, `main-passed` when all passed. Without the announcement, nothing starts the fixer. Its Fix CI listens for `main-passed` too and cleans up itself, as this template can't add a job to that CI.
 - **Its own composite action at `.github/actions/setup`,** which runs with `full: "true"` before Claude starts, and sets up everything the check command needs.
 
 ## Layering

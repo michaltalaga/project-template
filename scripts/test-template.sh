@@ -8,7 +8,7 @@
 # are valid, Claude's own pushes to main are refused, and one to a branch on its way there isn't. With its own CI,
 # also: it gets the CI fixer and Dependabot's caller, with its answers. With the defaults, also: a newer commit cancels the CI run of an older one; lint tells node:test calls from forgotten awaits,
 # and neither the project nor the template holds a JavaScript file. Then: the CI fixer announces only fixes of its own that
-# it pushed, starts on a branch only while that stands at the commit that failed, opens an issue when Claude left neither a fix nor an issue, and closes its issues once the check they tell of passes;
+# it pushed, starts on a branch only while that stands at the commit that failed, and opens an issue when Claude left neither a fix nor an issue; its issues are closed once the check they tell of passes;
 # a branch that passed is merged into main, forward or beside newer work, and deleted, but not when it has moved on or conflicts with main;
 # the check runs nothing for a branch that changes only Markdown outside the app; an announcement carries the commit's title; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
@@ -26,6 +26,9 @@ caller_inputs() { uvx --quiet --with pyyaml python -I -c 'import json, sys, yaml
 
 # workflow_part <workflow> <key>: what a workflow holds under a top-level key, as JSON with sorted keys.
 workflow_part() { uvx --quiet --with pyyaml python -I -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1])).get(sys.argv[2]), sort_keys=True, separators=(",", ":")))' "$1" "$2"; }
+
+# job_part <workflow> <job> <key>: the same of one of its jobs.
+job_part() { uvx --quiet --with pyyaml python -I -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]].get(sys.argv[3]), sort_keys=True, separators=(",", ":")))' "$1" "$2" "$3"; }
 
 # lint_workflows: checks the project's workflows with the shared ones and the shared actions wired in locally.
 lint_workflows() {
@@ -98,9 +101,16 @@ fi
 # A job on always() also runs once its run is cancelled, and then takes the parts that were cancelled for failures.
 if grep -nE '^    if:.*always\(\)' "$ROOT"/.github/workflows/*.yml "$PROJECT"/.github/workflows/*.yml; then echo "Use !cancelled() in place of always()"; exit 1; fi
 
-step "A newer result of CI ends the fix under way, and starts one only when it failed"
-[ "$(workflow_part "$PROJECT/.github/workflows/fix-ci.yml" concurrency)" = '{"cancel-in-progress":true,"group":"fix-ci"}' ] || { echo "fix-ci.yml's concurrency: $(workflow_part "$PROJECT/.github/workflows/fix-ci.yml" concurrency)"; exit 1; }
-grep -qF 'types: [main-failed, main-passed]' "$PROJECT/.github/workflows/fix-ci.yml" || { echo "fix-ci.yml doesn't listen for both results of CI"; exit 1; }
+step "Fix CI runs only when something failed, and a pass ends the fix under way by a job in the same group; one with its own CI has Fix CI listen for both"
+fixer_group=$(workflow_part "$PROJECT/.github/workflows/fix-ci.yml" concurrency)
+# shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+[ "$fixer_group" = '{"cancel-in-progress":true,"group":"fix-ci-${{ github.event.client_payload.branch || '"'main'"' }}"}' ] || { echo "fix-ci.yml's concurrency: $fixer_group"; exit 1; }
+if [ "$own_ci" = true ]; then
+  grep -qF 'types: [main-failed, main-passed]' "$PROJECT/.github/workflows/fix-ci.yml" || { echo "fix-ci.yml doesn't listen for both results of CI"; exit 1; }
+else
+  grep -qF 'types: [main-failed]' "$PROJECT/.github/workflows/fix-ci.yml" || { echo "fix-ci.yml doesn't listen for failures alone"; exit 1; }
+  [ "$(job_part "$PROJECT/.github/workflows/ci.yml" clean-up concurrency)" = '{"cancel-in-progress":true,"group":"fix-ci-main"}' ] || { echo "The clean-up's concurrency: $(job_part "$PROJECT/.github/workflows/ci.yml" clean-up concurrency)"; exit 1; }
+fi
 
 lint_workflows
 
@@ -153,7 +163,9 @@ WORK="$WORK_ALL/$VARIANT"
 PROJECT="$WORK/project"
 step "Render a project that has its work tested before it is in main"
 uvx copier copy --quiet --defaults --vcs-ref HEAD --data project_name="Template Test" --data test_before_main=true "$ROOT" "$PROJECT"
-[ "$(workflow_part "$PROJECT/.github/workflows/fix-ci.yml" concurrency)" = '{"cancel-in-progress":true,"group":"fix-ci-${{ startsWith(github.event.action, '"'branch-'"') && github.event.client_payload.branch || '"'main'"' }}"}' ] || { echo "fix-ci.yml's concurrency: $(workflow_part "$PROJECT/.github/workflows/fix-ci.yml" concurrency)"; exit 1; }
+grep -qF 'types: [main-failed, branch-failed]' "$PROJECT/.github/workflows/fix-ci.yml" || { echo "fix-ci.yml doesn't listen for failures of main and of branches alone"; exit 1; }
+# shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+[ "$(job_part "$PROJECT/.github/workflows/into-main.yml" clean-up concurrency)" = '{"cancel-in-progress":true,"group":"fix-ci-${{ matrix.branch }}"}' ] || { echo "The clean-up's concurrency: $(job_part "$PROJECT/.github/workflows/into-main.yml" clean-up concurrency)"; exit 1; }
 lint_workflows
 
 step "Claude's own push to main is refused; one to a branch on its way there, a person's and a workflow's aren't"
@@ -306,32 +318,44 @@ git -C "$FIX/silent" fetch --quiet
 [ -z "$(told_of '[]')" ] || { echo "It opened an issue about a branch that someone changed meanwhile"; exit 1; }
 
 step "A check that passes closes the CI fixer's issues about it, and no others"
-uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["close-issues"]["steps"] if step.get("id") == "close"))' "$FIXER" > "$FIX/close.sh"
+CLOSER="$ROOT/.github/actions/close-issues/action.yml"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][0]["run"])' "$CLOSER" > "$FIX/close.sh"
 mkdir -p "$FIX/bin"
-# A stand-in for gh: run 7 is of workflow 11, issues 1 and 4 tell of that one, issue 6 of a branch that it checked, and issue 7 of the
-# project's CI, workflow 20. It writes down each issue closed.
+# A stand-in for gh: run 7 is of workflow 11, ci.yml is workflow 20 and into-main.yml 11. Issues 1 and 4 tell of workflow 11, issue 6 of a
+# branch that it checked, and issue 7 of ci.yml. It writes down each issue closed.
 cat > "$FIX/bin/gh" <<'SH'
 #!/usr/bin/env bash
 case "$1 $2" in
-  "api "*/actions/runs/7) echo '{"workflow_id":11,"name":"CI","head_sha":"0123456789","html_url":"https://example.com/7"}' ;;
+  "api "*/actions/runs/7) if [ "$3" = --jq ]; then echo 11; else echo '{"workflow_id":11,"name":"CI","head_sha":"0123456789","html_url":"https://example.com/7"}'; fi ;;
   "api "*/issues\?*) echo '[{"number":1,"body":"Why.\n<!-- failing check: 11 -->"},{"number":2,"body":"Another check.\n<!-- failing check: 112 -->"},{"number":3,"body":null},{"number":4,"body":"<!-- failing check: 11 -->\n"},{"number":5,"body":"<!-- failing check: 11 -->","pull_request":{}},{"number":6,"body":"<!-- failing check: 11 to-main/topic -->"},{"number":7,"body":"<!-- failing check: 20 -->"}]' ;;
   "api "*/actions/workflows/ci.yml) echo 20 ;;
+  "api "*/actions/workflows/into-main.yml | "api "*/actions/workflows/11) echo 11 ;;
   "issue close") echo "$3" >> "$CLOSED" ;;
   *) echo "Unexpected: gh $*" >&2; exit 1 ;;
 esac
 SH
 chmod +x "$FIX/bin/gh"
-# closed <run> [event] [branch]: the issues closed when that run is announced as passed, or as that event, of that branch.
+# closed <workflow> <branch>: the issues closed when run 7 passed that workflow's check of that branch.
 closed() {
   : > "$FIX/closed"
-  PATH="$FIX/bin:$PATH" CLOSED="$FIX/closed" RUN_ID="$1" EVENT="${2:-main-passed}" BRANCH="${3:-}" COMMIT="" CI_WORKFLOW=ci.yml GITHUB_REPOSITORY=owner/name bash -e "$FIX/close.sh" > /dev/null
+  PATH="$FIX/bin:$PATH" CLOSED="$FIX/closed" WORKFLOW="$1" BRANCH="$2" COMMIT="" RUN=7 GITHUB_REPOSITORY=owner/name bash -eo pipefail "$FIX/close.sh" > /dev/null
   tr '\n' ' ' < "$FIX/closed"
 }
-[ "$(closed 7)" = "1 4 " ] || { echo "It closed: $(closed 7)"; exit 1; }
-[ -z "$(closed "")" ] || { echo "It closed issues when the event named no run"; exit 1; }
-[ "$(closed 7 branch-merged to-main/topic)" = "6 " ] || { echo "A merged branch closed: $(closed 7 branch-merged to-main/topic)"; exit 1; }
-[ "$(closed 7 main-passed to-main/topic)" = "7 " ] || { echo "A branch that is main now closed: $(closed 7 main-passed to-main/topic)"; exit 1; }
-[ "$(grep -c '<!-- failing check: ' "$FIXER")" = 4 ] || { echo "The mark is not in all four places: the three kinds of issue, and where they are closed"; exit 1; }
+[ "$(closed 11 main)" = "1 4 " ] || { echo "It closed: $(closed 11 main)"; exit 1; }
+[ "$(closed into-main.yml to-main/topic)" = "6 " ] || { echo "A merged branch closed: $(closed into-main.yml to-main/topic)"; exit 1; }
+[ "$(closed ci.yml main)" = "7 " ] || { echo "A branch that is main now closed: $(closed ci.yml main)"; exit 1; }
+[ "$(grep -c '<!-- failing check: ' "$FIXER")$(grep -c '<!-- failing check: ' "$CLOSER")" = 31 ] || { echo "The mark is not in all four places: the three kinds of issue, and where they are closed"; exit 1; }
+
+step "For a caller that listens for passes too, the CI fixer finds the check that passed"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["close-issues"]["steps"] if step.get("id") == "check"))' "$FIXER" > "$FIX/check.sh"
+# passed_check <run> <event> [branch]: the workflow whose issues are closed at that event, if any.
+passed_check() {
+  : > "$FIX/output"
+  PATH="$FIX/bin:$PATH" RUN_ID="$1" EVENT="$2" BRANCH="${3:-}" CI_WORKFLOW=ci.yml GITHUB_REPOSITORY=owner/name GITHUB_OUTPUT="$FIX/output" bash -e "$FIX/check.sh" > /dev/null
+  sed -n 's/^workflow=//p' "$FIX/output"
+}
+[ "$(passed_check 7 main-passed) $(passed_check 7 branch-merged to-main/topic) $(passed_check 7 main-passed to-main/topic)" = "11 11 ci.yml" ] || { echo "It found: $(passed_check 7 main-passed) $(passed_check 7 branch-merged to-main/topic) $(passed_check 7 main-passed to-main/topic)"; exit 1; }
+[ -z "$(passed_check "" main-passed)" ] || { echo "It found a check when the event named no run"; exit 1; }
 
 VARIANT=into-main
 MERGE="$WORK_ALL/into-main"
@@ -392,6 +416,8 @@ into_main() {
     GITHUB_OUTPUT="$MERGE/output" GITHUB_STEP_SUMMARY=/dev/null bash -e "$MERGE/merge.sh" > "$MERGE/log" 2>&1; then echo failed; return; fi
   if [ -s "$MERGE/output" ]; then sed -n 's/^event=//p' "$MERGE/output"; else echo "left alone"; fi
 }
+# passed: what the caller is told works now, after into_main.
+passed() { sed -n 's/^passed=//p' "$MERGE/output"; }
 has_branch() { in_origin rev-parse --verify --quiet refs/heads/to-main/topic > /dev/null; }
 expect() { [ "$1" = "$2" ] || { echo "$3: expected \"$2\", got \"$1\""; cat "$MERGE/log"; exit 1; }; }
 git init --quiet --bare --initial-branch main "$MERGE/origin.git"
@@ -424,6 +450,7 @@ expect "$(joined)" "" "Joined with work on the same lines"
 step "A branch that passed is main now, commit for commit, when main hasn't moved, and is deleted"
 start
 expect "$(into_main)" main-passed "Its event"
+expect "$(passed)" '["to-main/topic","main"]' "What works now"
 expect "$(in_origin rev-parse main)" "$WORK_COMMIT" "main"
 if has_branch; then echo "The branch is still there"; exit 1; fi
 
@@ -431,6 +458,7 @@ step "It is merged with newer work, for CI to test on main, also when that got t
 start
 work push --quiet origin "$BESIDE:refs/heads/main"
 expect "$(into_main)" main-changed "Its event"
+expect "$(passed)" '["to-main/topic"]' "What works now"
 expect "$(in_origin rev-list --count --merges main) $(in_origin ls-tree --name-only main | tr '\n' ' ')" "1 mine.txt theirs.txt " "main's merges and files"
 if has_branch; then echo "The branch is still there"; exit 1; fi
 start
@@ -440,6 +468,7 @@ expect "$(in_origin ls-tree --name-only main | tr '\n' ' ')" "mine.txt theirs.tx
 step "A branch that nobody tested, as it can't break the app, is merged and says nothing of main"
 start
 expect "$(into_main false)" "" "Its event"
+expect "$(passed)" '["to-main/topic"]' "What works now"
 expect "$(in_origin rev-parse main)" "$WORK_COMMIT" "main"
 
 step "A branch that conflicts with main fails and stays, and main stays as it was"

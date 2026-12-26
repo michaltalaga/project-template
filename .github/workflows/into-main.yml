@@ -22,6 +22,15 @@ on:
         description: Folder that holds the app's package.json
         type: string
         required: true
+    outputs:
+      passed:
+        description: >-
+          What works now, as a JSON list, for the caller to clean up after its failures: the branch, once it is in main,
+          and "main", where main is the very commit that passed. Empty when nothing was merged.
+        value: ${{ jobs.merge.outputs.passed }}
+      commit:
+        description: The commit of main that holds the branch
+        value: ${{ jobs.merge.outputs.commit }}
 
 permissions:
   contents: read
@@ -102,6 +111,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+    outputs:
+      passed: ${{ steps.merge.outputs.passed }}
+      commit: ${{ steps.merge.outputs.commit }}
     steps:
       - name: Merge the branch and delete it
         id: merge
@@ -139,7 +151,8 @@ jobs:
           [ "$TESTED" = true ] || event=""
           if stands_at_commit; then gh api -X DELETE "$repo/git/refs/heads/$BRANCH" --silent; fi
           echo "$BRANCH is in main, at $merged." | tee -a "$GITHUB_STEP_SUMMARY"
-          printf 'commit=%s\nevent=%s\n' "$merged" "$event" >> "$GITHUB_OUTPUT"
+          passed=$(jq -cn --arg branch "$BRANCH" --arg event "$event" '[$branch] + if $event == "main-passed" then ["main"] else [] end')
+          printf 'commit=%s\nevent=%s\npassed=%s\n' "$merged" "$event" "$passed" >> "$GITHUB_OUTPUT"
       - if: steps.merge.outputs.commit != ''
         uses: michaltalaga/project-template/.github/actions/announce@main
         with:

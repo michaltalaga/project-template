@@ -1,0 +1,40 @@
+name: Close the issues about a check
+description: >-
+  Closes the issues that Fix CI opened about a check of main, or of a branch on its way into main, once that check passes
+  again, as it leaves nothing to say in them. Only that check's: CI passing says nothing of a nightly check that still
+  fails. Each issue names its check in a mark at its end, and the branch, where it was one on its way into main.
+  The job needs the permissions issues: write and actions: read.
+inputs:
+  workflow:
+    description: The workflow whose failures the issues tell of, by its file name or its id
+    required: true
+  branch:
+    description: The branch to-main/<topic> that is in main now; main for a check of main itself
+    default: main
+  commit:
+    description: The commit that passed; the run's own when empty
+    default: ""
+  run:
+    description: The id of the run that passed
+    default: ${{ github.run_id }}
+runs:
+  using: composite
+  steps:
+    - name: Close them
+      shell: bash
+      env:
+        WORKFLOW: ${{ inputs.workflow }}
+        BRANCH: ${{ inputs.branch }}
+        COMMIT: ${{ inputs.commit }}
+        RUN: ${{ inputs.run }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        repo="repos/$GITHUB_REPOSITORY"
+        check=$(gh api "$repo/actions/workflows/$WORKFLOW" --jq .id)
+        [ "$BRANCH" = main ] || check="$check $BRANCH"
+        mark="<!-- failing check: $check -->"
+        passed=$(gh api "$repo/actions/runs/$RUN" | jq -r --arg commit "$COMMIT" '"\(.name) passed on \(($commit | select(. != "")) // .head_sha | .[0:7]): \(.html_url)"')
+        open=$(gh api "$repo/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100")
+        for issue in $(jq -r --arg mark "$mark" '.[] | select(.pull_request == null and ((.body // "") | contains($mark))) | .number' <<< "$open"); do
+          gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --reason completed --comment "$passed"
+        done
