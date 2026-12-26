@@ -97,7 +97,7 @@ jobs:
 
         - What broke is most likely among the branch's own commits: `git log origin/main..HEAD`. If `main` itself has the
           fault, fix it here all the same.
-        - When every test passed and only the job "Merge into main" failed, the branch and `main` change the same lines:
+        - When only the job "Look for conflicts with main" or "Merge into main" failed, the branch and `main` change the same lines:
           `git merge origin/main`, and resolve each conflict so that what both sides meant still holds.
         - When only the job "Type-check it joined with main" failed, the branch works and `main` works, but not together:
           `git merge origin/main`, then make the two fit.

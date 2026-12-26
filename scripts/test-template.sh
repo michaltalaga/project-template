@@ -10,7 +10,7 @@
 # and neither the project nor the template holds a JavaScript file. Then: the CI fixer announces only fixes of its own that
 # it pushed, starts on a branch only while that stands at the commit that failed, and opens an issue when Claude left neither a fix nor an issue; its issues are closed once the check they tell of passes;
 # a branch that passed is merged into main, forward or beside newer work, and deleted, but not when it has moved on or conflicts with main;
-# the check runs nothing for a branch that changes only Markdown outside the app; an announcement carries the commit's title; and in a project made from two
+# one that conflicts already isn't even tested; the check runs nothing for a branch that changes only Markdown outside the app; an announcement carries the commit's title; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
 # its own, refuses a working tree with changes, and stops at a conflict.
 # Needs node, npm, git, uv, jq and shellcheck.
@@ -446,6 +446,23 @@ expect "$(git -C "$MERGE/joined" ls-files | tr '\n' ' ')" "mine.txt theirs.txt "
 start
 work push --quiet origin "$CONFLICT:refs/heads/main"
 expect "$(joined)" "" "Joined with work on the same lines"
+
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["conflict"]["steps"] if step.get("id") == "look"))' "$ROOT/.github/workflows/into-main.yml" > "$MERGE/look.sh"
+# conflict: what is said of WORK_COMMIT and the main of now before anything is tested: nothing where the two can be joined.
+conflict() {
+  rm -rf "$MERGE/looked"
+  git clone --quiet "$MERGE/origin.git" "$MERGE/looked"
+  (cd "$MERGE/looked" && BRANCH=to-main/topic COMMIT="$WORK_COMMIT" bash -e "$MERGE/look.sh") 2> "$MERGE/log" || echo failed
+}
+
+step "A branch that conflicts with main fails before it is tested, and says in which files; any other is tested"
+start
+expect "$(conflict)" "" "With the main it was made on"
+work push --quiet origin "$BESIDE:refs/heads/main"
+expect "$(conflict)" "" "With newer work"
+start
+work push --quiet origin "$CONFLICT:refs/heads/main"
+expect "$(conflict | sed 's/.*by hand: //' | tr '\n' ' ')" "mine.txt failed " "With work on the same lines"
 
 step "A branch that passed is main now, commit for commit, when main hasn't moved, and is deleted"
 start

@@ -3,6 +3,8 @@
 # the branch goes once it is merged. The project's caller runs this for each push to such a branch and for the
 # announcement that a workflow pushed to one (branch-changed), as GitHub starts nothing for such a push by itself.
 #
+# A branch that changes the same lines as main fails before anything is tested, as no test would get it in.
+#
 # Branches are tested side by side, each as it was pushed. Where main moved on meanwhile, what comes of the merge
 # is type-checked first, which takes a minute and finds most of what two changes break only together, and then
 # tested by CI on main (main-changed). Where it didn't, the very commit that passed is main now, so it isn't
@@ -54,8 +56,35 @@ jobs:
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The event names no commit."; exit 1; }
           printf 'name=%s\ncommit=%s\n' "$NAME" "$COMMIT" >> "$GITHUB_OUTPUT"
 
-  check:
+  conflict:
+    name: Look for conflicts with main
     needs: branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The history, and none of the project's files but these: only those both sides changed are fetched to be compared.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          sparse-checkout: .github
+      - name: Would it merge?
+        id: look
+        env:
+          BRANCH: ${{ needs.branch.outputs.name }}
+          COMMIT: ${{ needs.branch.outputs.commit }}
+        run: |
+          git fetch --quiet origin "$COMMIT"
+          status=0
+          merged=$(git merge-tree --write-tree --name-only --no-messages HEAD "$COMMIT") || status=$?
+          # 1 is a conflict. Anything else says nothing of the branch, so it goes on, and the merge itself will tell.
+          [ "$status" = 1 ] || exit 0
+          files=$(tail -n +2 <<< "$merged" | sort -u | paste -sd ' ')
+          echo "::error::$BRANCH and main change the same lines, so merge main into it by hand: $files"
+          exit 1
+
+  check:
+    needs: [branch, conflict]
     # A newer push to a branch ends the check of its older one. Only the check: a merge under way isn't cut off.
     concurrency:
       group: into-main-${{ needs.branch.outputs.name }}
@@ -170,7 +199,7 @@ jobs:
 
   failed:
     name: Announce the failure
-    needs: [branch, check, joined, merge]
+    needs: [branch, conflict, check, joined, merge]
     if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
