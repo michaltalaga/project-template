@@ -97,6 +97,8 @@ jobs:
           fault, fix it here all the same.
         - When every test passed and only the job "Merge into main" failed, the branch and `main` change the same lines:
           `git merge origin/main`, and resolve each conflict so that what both sides meant still holds.
+        - When only the job "Type-check it joined with main" failed, the branch works and `main` works, but not together:
+          `git merge origin/main`, then make the two fit.
         - Run only what failed, never the whole check (steps 3 and 5): the workflow checks everything again before
           anything reaches `main`.
         - In step 6, when the branch has moved on or is gone, someone took it over: push nothing and stop.

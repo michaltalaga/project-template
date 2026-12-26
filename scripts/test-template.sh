@@ -366,6 +366,25 @@ WORK_COMMIT=$(commit_file "$BASE" mine.txt one)
 BESIDE=$(commit_file "$BASE" theirs.txt one)
 CONFLICT=$(commit_file "$BASE" mine.txt two)
 
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["joined"]["steps"] if step.get("id") == "join"))' "$ROOT/.github/workflows/into-main.yml" > "$MERGE/join.sh"
+# joined: what the type-check is told of WORK_COMMIT joined with the main of now: "new=true" where that is something nobody checked yet.
+joined() {
+  rm -rf "$MERGE/joined"; : > "$MERGE/output"
+  git clone --quiet "$MERGE/origin.git" "$MERGE/joined"
+  (cd "$MERGE/joined" && COMMIT="$WORK_COMMIT" GITHUB_OUTPUT="$MERGE/output" bash -e "$MERGE/join.sh") > "$MERGE/log" 2>&1 || echo failed
+  cat "$MERGE/output"
+}
+
+step "A branch is checked joined with main only where main moved on and the two can be joined"
+start
+expect "$(joined)" "" "Joined with the main it was made on"
+work push --quiet origin "$BESIDE:refs/heads/main"
+expect "$(joined)" "new=true" "Joined with newer work"
+expect "$(git -C "$MERGE/joined" ls-files | tr '\n' ' ')" "mine.txt theirs.txt " "What is checked"
+start
+work push --quiet origin "$CONFLICT:refs/heads/main"
+expect "$(joined)" "" "Joined with work on the same lines"
+
 step "A branch that passed is main now, commit for commit, when main hasn't moved, and is deleted"
 start
 expect "$(into_main)" main-passed "Its event"

@@ -4,7 +4,8 @@
 # announcement that a workflow pushed to one (branch-changed), as GitHub starts nothing for such a push by itself.
 #
 # Branches are tested side by side, each as it was pushed. Where main moved on meanwhile, what comes of the merge
-# is tested by CI on main (main-changed). Where it didn't, the very commit that passed is main now, so it isn't
+# is type-checked first, which takes a minute and finds most of what two changes break only together, and then
+# tested by CI on main (main-changed). Where it didn't, the very commit that passed is main now, so it isn't
 # tested twice (main-passed). A branch that fails, or that main has moved on too far for a merge, is announced
 # (branch-failed), for Fix CI.
 #
@@ -56,9 +57,47 @@ jobs:
       ref: ${{ needs.branch.outputs.commit }}
       into: main
 
+  joined:
+    # A job of its own, as it runs the project's code: the one that merges holds a write token.
+    name: Type-check it joined with main
+    needs: [branch, check]
+    if: needs.check.outputs.ran == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+      - name: Join them here
+        id: join
+        env:
+          COMMIT: ${{ needs.branch.outputs.commit }}
+        run: |
+          git fetch --quiet origin "$COMMIT"
+          if ! git -c user.name=ci -c user.email=ci@localhost merge --quiet --no-edit "$COMMIT"; then
+            echo "They change the same lines, which the merge itself will say."
+          elif [ "$(git rev-parse HEAD)" = "$COMMIT" ]; then
+            echo "main hasn't moved, so what passed is what main will be."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.join.outputs.new == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: ${{ inputs.app-dir }}/.nvmrc
+          cache: npm
+          cache-dependency-path: ${{ inputs.app-dir }}/package-lock.json
+      - name: Type-check
+        if: steps.join.outputs.new == 'true'
+        working-directory: ${{ inputs.app-dir }}
+        run: npm ci && npm run --if-present typecheck
+
   merge:
     name: Merge into main
-    needs: [branch, check]
+    needs: [branch, check, joined]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.joined.result == 'success' || needs.joined.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -118,8 +157,8 @@ jobs:
 
   failed:
     name: Announce the failure
-    needs: [branch, check, merge]
-    if: ${{ !cancelled() && (needs.check.result == 'failure' || needs.merge.result == 'failure') }}
+    needs: [branch, check, joined, merge]
+    if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
