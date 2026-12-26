@@ -22,7 +22,8 @@
 # A caller may cancel this once a newer commit is tested, so a fix already pushed is announced even then.
 #
 # Claude tries once per broken commit. When CI fails on a commit of the fixer's
-# own, it opens an issue instead of trying again, so it never loops. When Claude ends with neither
+# own, it opens an issue instead of trying again, so it never loops; only a new conflict with main, which moved on
+# meanwhile, is Claude's to resolve again. When Claude ends with neither
 # a fix nor an issue of its own, one is opened for it, so a failure is never left without a word.
 name: Fix CI
 
@@ -148,7 +149,10 @@ jobs:
             echo "branch: $BRANCH, failed at $HEAD_SHA, now at ${tip:-nothing}; the fixer's own commit: $own"
             fix=false; report=false
             if [ "$tip" = "$HEAD_SHA" ]; then
-              if [ "$own" = true ]; then report=true; else fix=true; fi
+              # A conflict says nothing against its fix: main has moved on since.
+              conflict=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
+                | jq '[.jobs[] | select(.conclusion == "failure") | .name] | . != [] and all(test("(Look for conflicts with main|Merge into main)$"))')
+              if [ "$own" = true ] && [ "$conflict" != true ]; then report=true; else fix=true; fi
             fi
             printf 'fix=%s\nreport=%s\n' "$fix" "$report" >> "$GITHUB_OUTPUT"
             exit 0
@@ -181,6 +185,8 @@ jobs:
         with:
           ref: ${{ steps.run.outputs.branch }}
           fetch-depth: 0
+      - if: steps.gate.outputs.fix == 'true'
+        uses: michaltalaga/project-template/.github/actions/join-notes@main
       # Claude starts even when the setup fails: what broke may be the install itself, such as a lock file npm refuses.
       - if: steps.gate.outputs.fix == 'true' && inputs.setup == 'node-app'
         id: setup_app

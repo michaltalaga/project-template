@@ -1,0 +1,16 @@
+# Shared: has git, in this checkout, join what the two sides of a merge did to the project's notes (docs/memory.md),
+# which every piece of work adds a line to. Git alone calls it a conflict when both add a note at the same place, or one
+# adds a note beside one that the other changed. Only a note that both sides changed stays a conflict.
+name: Join notes
+description: Has git join the notes both sides of a merge wrote, in the checkout of this job
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ACTION: ${{ github.action_path }}
+      run: |
+        attributes=$(git rev-parse --git-path info/attributes)
+        mkdir -p "$(dirname "$attributes")"
+        echo "docs/memory.md merge=notes" >> "$attributes"
+        git config merge.notes.driver "node '$ACTION/mergeDriver.ts' %O %A %B"

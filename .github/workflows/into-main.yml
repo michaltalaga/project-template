@@ -3,7 +3,8 @@
 # the branch goes once it is merged. The project's caller runs this for each push to such a branch and for the
 # announcement that a workflow pushed to one (branch-changed), as GitHub starts nothing for such a push by itself.
 #
-# A branch that changes the same lines as main fails before anything is tested, as no test would get it in.
+# A branch that changes the same lines as main fails before anything is tested, as no test would get it in. Notes that
+# both sides wrote (docs/memory.md) are joined instead, as every piece of work adds one: .github/actions/join-notes.
 #
 # Branches are tested side by side, each as it was pushed. Where main moved on meanwhile, what comes of the merge
 # is type-checked first, which takes a minute and finds most of what two changes break only together, and then
@@ -68,6 +69,7 @@ jobs:
           ref: main
           fetch-depth: 0
           sparse-checkout: .github
+      - uses: michaltalaga/project-template/.github/actions/join-notes@main
       - name: Would it merge?
         id: look
         env:
@@ -108,6 +110,7 @@ jobs:
           ref: main
           fetch-depth: 0
           filter: blob:none
+      - uses: michaltalaga/project-template/.github/actions/join-notes@main
       - name: Join them here
         id: join
         env:
@@ -144,6 +147,13 @@ jobs:
       passed: ${{ steps.merge.outputs.passed }}
       commit: ${{ steps.merge.outputs.commit }}
     steps:
+      # As in the job that looks for conflicts. Nothing of the project's runs here.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          sparse-checkout: .github
+      - uses: michaltalaga/project-template/.github/actions/join-notes@main
       - name: Merge the branch and delete it
         id: merge
         env:
@@ -160,6 +170,14 @@ jobs:
             exit 0
           fi
           title=$(gh api "$repo/commits/$COMMIT" --jq '.commit.message | split("\n")[0]') || title="$COMMIT"
+          message="Merge $BRANCH: $title"
+          # merge_here: merges it by git here, which joins notes that GitHub takes for a conflict, and sets commit to the merge.
+          merge_here() {
+            local tree
+            git fetch --quiet origin main "$COMMIT"
+            tree=$(git merge-tree --write-tree --no-messages origin/main "$COMMIT") || { echo "::error::$BRANCH and main change the same lines, so merge main into it by hand."; exit 1; }
+            commit=$(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit-tree "$tree" -p origin/main -p "$COMMIT" -m "$message")
+          }
           merged=""
           # Another branch may be merged at the same moment, so main is read again each time.
           for (( attempt = 1; attempt <= ATTEMPTS; attempt++ )); do
@@ -169,9 +187,12 @@ jobs:
               ahead)
                 if gh api -X PATCH "$repo/git/refs/heads/main" --silent -f sha="$COMMIT" -F force=false; then merged="$COMMIT"; event=main-passed; break; fi ;;
               diverged)
-                if answer=$(gh api -X POST "$repo/merges" --jq .sha -f base=main -f head="$COMMIT" -f commit_message="Merge $BRANCH: $title" 2>&1) && [ -n "$answer" ]; then merged="$answer"; event=main-changed; break; fi
-                if [[ "$answer" == *"HTTP 409"* ]]; then echo "::error::$BRANCH and main change the same lines, so merge main into it by hand."; exit 1; fi
-                echo "$answer" ;;
+                if answer=$(gh api -X POST "$repo/merges" --jq .sha -f base=main -f head="$COMMIT" -f commit_message="$message" 2>&1) && [ -n "$answer" ]; then merged="$answer"; event=main-changed; break; fi
+                echo "$answer"
+                if [[ "$answer" == *"HTTP 409"* ]]; then
+                  merge_here
+                  if git push --quiet origin "$commit:refs/heads/main"; then merged="$commit"; event=main-changed; break; fi
+                fi ;;
             esac
             sleep "$attempt"
           done

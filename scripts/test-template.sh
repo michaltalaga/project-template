@@ -10,7 +10,7 @@
 # and neither the project nor the template holds a JavaScript file. Then: the CI fixer announces only fixes of its own that
 # it pushed, starts on a branch only while that stands at the commit that failed, and opens an issue when Claude left neither a fix nor an issue; its issues are closed once the check they tell of passes;
 # a branch that passed is merged into main, forward or beside newer work, and deleted, but not when it has moved on or conflicts with main;
-# one that conflicts already isn't even tested; the check runs nothing for a branch that changes only Markdown outside the app; an announcement carries the commit's title; and in a project made from two
+# one that conflicts already isn't even tested, unless only in the notes that both sides added, which are joined; the check runs nothing for a branch that changes only Markdown outside the app; an announcement carries the commit's title; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
 # its own, refuses a working tree with changes, and stops at a conflict.
 # Needs node, npm, git, uv, jq and shellcheck.
@@ -270,17 +270,26 @@ git -C "$FIX/person" push --quiet origin --delete to-main/topic
 step "The CI fixer starts on a branch only while it stands at the commit that failed, and reports its own"
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["fix"]["steps"] if step.get("id") == "gate"))' "$FIXER" > "$FIX/gate.sh"
 mkdir -p "$FIX/gate-bin"
-# A stand-in for gh: it knows only where the branch stands, or that it is gone when TIP is empty.
-printf '#!/usr/bin/env bash\n[ -n "$TIP" ] || { echo "{\\"message\\":\\"Not Found\\"}"; exit 1; }\necho "$TIP"\n' > "$FIX/gate-bin/gh"
+# A stand-in for gh: it knows only which job of run 7 failed, and where the branch stands, or that it is gone when TIP is empty.
+cat > "$FIX/gate-bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$2" in
+  */actions/runs/7/jobs*) jq -n --arg failed "$FAILED" '{jobs: [{name: "Into main / Which branch", conclusion: "success"}, {name: $failed, conclusion: "failure"}]}' ;;
+  *) [ -n "$TIP" ] || { echo '{"message":"Not Found"}'; exit 1; }; echo "$TIP" ;;
+esac
+SH
 chmod +x "$FIX/gate-bin/gh"
-# gate <tip> <author>: what the step decides about a failure at commit aaa.
+# gate <tip> <author> [job]: what the step decides about a failure of that job at commit aaa.
 gate() {
   : > "$FIX/output"
-  PATH="$FIX/gate-bin:$PATH" TIP="$1" HEAD_AUTHOR="$2" HEAD_SHA=aaa BRANCH=to-main/topic BOT_EMAIL="$BOT" GITHUB_REPOSITORY=owner/name GITHUB_OUTPUT="$FIX/output" bash -e "$FIX/gate.sh" > /dev/null
+  PATH="$FIX/gate-bin:$PATH" TIP="$1" HEAD_AUTHOR="$2" FAILED="${3:-Into main / check / Tests}" RUN_ID=7 HEAD_SHA=aaa BRANCH=to-main/topic BOT_EMAIL="$BOT" GITHUB_REPOSITORY=owner/name GITHUB_OUTPUT="$FIX/output" bash -e "$FIX/gate.sh" > /dev/null
   tr '\n' ' ' < "$FIX/output"
 }
 [ "$(gate aaa person@example.com)" = "fix=true report=false " ] || { echo "A failed branch: $(gate aaa person@example.com)"; exit 1; }
 [ "$(gate aaa "$BOT")" = "fix=false report=true " ] || { echo "A failed fix of its own: $(gate aaa "$BOT")"; exit 1; }
+for job in "Look for conflicts with main" "Merge into main"; do
+  [ "$(gate aaa "$BOT" "Into main / $job")" = "fix=true report=false " ] || { echo "Its own fix, which a newer main conflicts with: $(gate aaa "$BOT" "Into main / $job")"; exit 1; }
+done
 [ "$(gate bbb person@example.com)$(gate "" person@example.com)" = "fix=false report=false fix=false report=false " ] || { echo "A branch that moved on, then one that is gone: $(gate bbb person@example.com)$(gate "" person@example.com)"; exit 1; }
 
 step "The CI fixer opens an issue when Claude left neither a fix nor an issue, saying why it ended"
@@ -402,6 +411,9 @@ SH
 chmod +x "$MERGE/bin/gh"
 work() { git -C "$MERGE/work" -c user.name=test -c user.email=test@example.com -c advice.detachedHead=false "$@"; }
 in_origin() { git --git-dir "$MERGE/origin.git" "$@"; }
+# join_notes <folder>: what the shared action does to the checkout there.
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][0]["run"])' "$ROOT/.github/actions/join-notes/action.yml" > "$MERGE/notes.sh"
+join_notes() { (cd "$1" && ACTION="$ROOT/.github/actions/join-notes" bash -e "$MERGE/notes.sh"); }
 # commit_file <start> <file> <content>: a commit on top of that one that changes one file, whose name it prints.
 commit_file() { work switch --quiet --detach "$1" && echo "$3" > "$MERGE/work/$2" && work add --all && work commit --quiet -m "Change $2" && work rev-parse HEAD; }
 # start: main at BASE, and the branch to-main/topic one commit, WORK_COMMIT, further.
@@ -412,8 +424,11 @@ start() {
 # into_main [tested] [race]: runs the step for WORK_COMMIT and prints the event it hands on, or "failed", or "left alone".
 into_main() {
   : > "$MERGE/output"
-  if ! PATH="$MERGE/bin:$PATH" ORIGIN="$MERGE/origin.git" RACE="${2:-}" RACED="$MERGE/raced" BRANCH=to-main/topic COMMIT="$WORK_COMMIT" TESTED="${1:-true}" ATTEMPTS=3 GITHUB_REPOSITORY=owner/name \
-    GITHUB_OUTPUT="$MERGE/output" GITHUB_STEP_SUMMARY=/dev/null bash -e "$MERGE/merge.sh" > "$MERGE/log" 2>&1; then echo failed; return; fi
+  rm -rf "$MERGE/merging"
+  git clone --quiet "$MERGE/origin.git" "$MERGE/merging"
+  join_notes "$MERGE/merging"
+  if ! (cd "$MERGE/merging" && PATH="$MERGE/bin:$PATH" ORIGIN="$MERGE/origin.git" RACE="${2:-}" RACED="$MERGE/raced" BRANCH=to-main/topic COMMIT="$WORK_COMMIT" TESTED="${1:-true}" ATTEMPTS=3 GITHUB_REPOSITORY=owner/name \
+    GITHUB_OUTPUT="$MERGE/output" GITHUB_STEP_SUMMARY=/dev/null bash -e "$MERGE/merge.sh") > "$MERGE/log" 2>&1; then echo failed; return; fi
   if [ -s "$MERGE/output" ]; then sed -n 's/^event=//p' "$MERGE/output"; else echo "left alone"; fi
 }
 # passed: what the caller is told works now, after into_main.
@@ -433,6 +448,7 @@ uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"]
 joined() {
   rm -rf "$MERGE/joined"; : > "$MERGE/output"
   git clone --quiet "$MERGE/origin.git" "$MERGE/joined"
+  join_notes "$MERGE/joined"
   (cd "$MERGE/joined" && COMMIT="$WORK_COMMIT" GITHUB_OUTPUT="$MERGE/output" bash -e "$MERGE/join.sh") > "$MERGE/log" 2>&1 || echo failed
   cat "$MERGE/output"
 }
@@ -452,6 +468,7 @@ uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"]
 conflict() {
   rm -rf "$MERGE/looked"
   git clone --quiet "$MERGE/origin.git" "$MERGE/looked"
+  join_notes "$MERGE/looked"
   (cd "$MERGE/looked" && BRANCH=to-main/topic COMMIT="$WORK_COMMIT" bash -e "$MERGE/look.sh") 2> "$MERGE/log" || echo failed
 }
 
@@ -501,6 +518,35 @@ work push --quiet --force origin "$BESIDE:refs/heads/to-main/topic"
 expect "$(into_main)" "left alone" "Its end"
 expect "$(in_origin rev-parse main)" "$BASE" "main"
 has_branch || { echo "The branch is gone"; exit 1; }
+
+step "Notes are joined, one by one"
+node --test "$ROOT"/.github/actions/join-notes/*.test.ts > "$MERGE/log" || { cat "$MERGE/log"; exit 1; }
+
+step "A branch that conflicts with main only in the notes both sides added is tested, type-checked and merged with both"
+# notes <start> <note…>: a commit on top of that one that adds these lines to the notes, whose name it prints.
+notes() { work switch --quiet --detach "$1" && mkdir -p "$MERGE/work/docs" && printf '%s\n' "${@:2}" >> "$MERGE/work/docs/memory.md" && work add --all && work commit --quiet -m "Note" && work rev-parse HEAD; }
+NOTED=$(notes "$BASE" "# Notes" "" "- Old")
+OTHER_WORK=$WORK_COMMIT
+WORK_COMMIT=$(notes "$NOTED" "- Mine")
+THEIRS=$(notes "$NOTED" "- Theirs")
+start
+work push --quiet --force origin "$THEIRS:refs/heads/main"
+expect "$(conflict)" "" "Before it is tested"
+expect "$(joined)" "new=true" "Joined for the type-check"
+expect "$(into_main)" main-changed "Its event"
+expect "$(in_origin show main:docs/memory.md | tr '\n' ' ')" "# Notes  - Old - Mine - Theirs " "main's notes"
+expect "$(in_origin rev-list --parents -1 main | cut -d' ' -f2-)" "$THEIRS $WORK_COMMIT" "What main was merged from"
+if has_branch; then echo "The branch is still there"; exit 1; fi
+work switch --quiet --detach "$NOTED"
+WORK_COMMIT=$(printf '# Notes\n\n- Old, as I see it\n' > "$MERGE/work/docs/memory.md" && work commit --quiet --all -m "Change a note" && work rev-parse HEAD)
+work switch --quiet --detach "$NOTED"
+THEIRS=$(printf '# Notes\n\n- Old, as they see it\n' > "$MERGE/work/docs/memory.md" && work commit --quiet --all -m "Change a note" && work rev-parse HEAD)
+start
+work push --quiet --force origin "$THEIRS:refs/heads/main"
+expect "$(conflict | sed 's/.*by hand: //' | tr '\n' ' ')" "docs/memory.md failed " "Both changed the same note"
+expect "$(into_main)" failed "Merging that"
+expect "$(in_origin rev-parse main)" "$THEIRS" "main"
+WORK_COMMIT=$OTHER_WORK
 
 step "The check runs nothing for a branch that changes only Markdown outside the app, and everything for any other"
 mkdir -p "$MERGE/parts-bin"
