@@ -8,7 +8,7 @@
 # are valid, Claude's own pushes to main are refused, and one to a branch on its way there isn't. With its own CI,
 # also: it gets the CI fixer and Dependabot's caller, with its answers. With the defaults, also: a newer commit cancels the CI run of an older one; lint tells node:test calls from forgotten awaits,
 # and neither the project nor the template holds a JavaScript file. Then: the CI fixer announces only fixes of its own that
-# it pushed, starts on a branch only while that stands at the commit that failed, and closes its issues once the check they tell of passes;
+# it pushed, starts on a branch only while that stands at the commit that failed, opens an issue when Claude left neither a fix nor an issue, and closes its issues once the check they tell of passes;
 # a branch that passed is merged into main, forward or beside newer work, and deleted, but not when it has moved on or conflicts with main;
 # the check runs nothing for a branch that changes only Markdown outside the app; an announcement carries the commit's title; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
@@ -228,6 +228,7 @@ announces() {
   if grep -qx announce=true "$FIX/output"; then echo yes; else echo no; fi
 }
 [ "$(announces)" = no ] || { echo "It announced a fix when there was no commit"; exit 1; }
+grep -qx none=true "$FIX/output" || { echo "It didn't say that there is no fix"; exit 1; }
 commit_as "$FIX/person" person@example.com
 git -C "$FIX/person" push --quiet origin main
 git -C "$FIX/fixer" pull --quiet
@@ -236,6 +237,7 @@ commit_as "$FIX/fixer" "$BOT"
 [ "$(announces)" = no ] || { echo "It announced a fix that it didn't push"; exit 1; }
 git -C "$FIX/fixer" push --quiet origin main
 [ "$(announces)" = yes ] || { echo "It didn't announce the fix it pushed"; exit 1; }
+! grep -q none= "$FIX/output" || { echo "It said that there is no fix beside the one it pushed"; exit 1; }
 
 step "The CI fixer's fix of a branch on its way into main is announced with that branch; one that is gone by then, not at all"
 git -C "$FIX/person" push --quiet origin HEAD:to-main/topic
@@ -269,6 +271,40 @@ gate() {
 [ "$(gate aaa "$BOT")" = "fix=false report=true " ] || { echo "A failed fix of its own: $(gate aaa "$BOT")"; exit 1; }
 [ "$(gate bbb person@example.com)$(gate "" person@example.com)" = "fix=false report=false fix=false report=false " ] || { echo "A branch that moved on, then one that is gone: $(gate bbb person@example.com)$(gate "" person@example.com)"; exit 1; }
 
+step "The CI fixer opens an issue when Claude left neither a fix nor an issue, saying why it ended"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["fix"]["steps"] if step.get("id") == "silent"))' "$FIXER" > "$FIX/silent.sh"
+mkdir -p "$FIX/silent-bin"
+# A stand-in for gh: the issues changed since Claude started are in ISSUES, and an issue it opens is written down.
+cat > "$FIX/silent-bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "api "*/issues\?*since=2026-01-01T00:00:00Z*) echo "$ISSUES" ;;
+  "issue create") cat > "$OPENED" ;;
+  *) echo "Unexpected: gh $*" >&2; exit 1 ;;
+esac
+SH
+chmod +x "$FIX/silent-bin/gh"
+git -C "$FIX/person" push --quiet origin HEAD:to-main/silent
+git clone --quiet --branch to-main/silent "$FIX/origin.git" "$FIX/silent"
+before=$(git -C "$FIX/silent" rev-parse HEAD)
+echo '[{"type":"system"},{"type":"result","result":"I wait for the tests.\nThey run.","permission_denials":[{"tool_name":"Bash","tool_input":{"command":"sleep 60\necho done"}},{"tool_name":"WebFetch","tool_input":{}}]}]' > "$FIX/said.json"
+# told_of <issues> [what Claude said, a file]: the issue opened, if any.
+told_of() {
+  : > "$FIX/opened"
+  (cd "$FIX/silent" && PATH="$FIX/silent-bin:$PATH" ISSUES="$1" SAID="${2:-}" OPENED="$FIX/opened" BRANCH=to-main/silent BEFORE="$before" SINCE=2026-01-01T00:00:00Z RUN_URL=https://example.com/7 CHECK="11 to-main/silent" THIS_RUN=https://example.com/8 GITHUB_REPOSITORY=owner/name bash -eo pipefail "$FIX/silent.sh" > /dev/null)
+  cat "$FIX/opened"
+}
+issue=$(told_of '[{"number":1,"body":"<!-- failing check: 11 -->"}]' "$FIX/said.json")
+for part in 'https://example.com/8' '> I wait for the tests.' '> They run.' '    sleep 60' '    WebFetch' '<!-- failing check: 11 to-main/silent -->'; do
+  grep -qF -- "$part" <<< "$issue" || { echo "The issue lacks \"$part\": $issue"; exit 1; }
+done
+[ -n "$(told_of '[]')" ] || { echo "It opened no issue when Claude said nothing at all"; exit 1; }
+[ -z "$(told_of '[{"number":1,"body":"Why.\n<!-- failing check: 11 to-main/silent -->"}]')" ] || { echo "It opened a second issue about what Claude had told of"; exit 1; }
+commit_as "$FIX/person" person@example.com
+git -C "$FIX/person" push --quiet origin HEAD:to-main/silent
+git -C "$FIX/silent" fetch --quiet
+[ -z "$(told_of '[]')" ] || { echo "It opened an issue about a branch that someone changed meanwhile"; exit 1; }
+
 step "A check that passes closes the CI fixer's issues about it, and no others"
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["close-issues"]["steps"] if step.get("id") == "close"))' "$FIXER" > "$FIX/close.sh"
 mkdir -p "$FIX/bin"
@@ -295,7 +331,7 @@ closed() {
 [ -z "$(closed "")" ] || { echo "It closed issues when the event named no run"; exit 1; }
 [ "$(closed 7 branch-merged to-main/topic)" = "6 " ] || { echo "A merged branch closed: $(closed 7 branch-merged to-main/topic)"; exit 1; }
 [ "$(closed 7 main-passed to-main/topic)" = "7 " ] || { echo "A branch that is main now closed: $(closed 7 main-passed to-main/topic)"; exit 1; }
-[ "$(grep -c '<!-- failing check: ' "$FIXER")" = 3 ] || { echo "The mark is not in all three places: both kinds of issue, and where they are closed"; exit 1; }
+[ "$(grep -c '<!-- failing check: ' "$FIXER")" = 4 ] || { echo "The mark is not in all four places: the three kinds of issue, and where they are closed"; exit 1; }
 
 VARIANT=into-main
 MERGE="$WORK_ALL/into-main"

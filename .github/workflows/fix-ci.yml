@@ -21,7 +21,8 @@
 # A caller may cancel this once a newer commit is tested, so a fix already pushed is announced even then.
 #
 # Claude tries once per broken commit. When CI fails on a commit of the fixer's
-# own, it opens an issue instead of trying again, so it never loops.
+# own, it opens an issue instead of trying again, so it never loops. When Claude ends with neither
+# a fix nor an issue of its own, one is opened for it, so a failure is never left without a word.
 name: Fix CI
 
 on:
@@ -195,9 +196,10 @@ jobs:
       - if: steps.gate.outputs.fix == 'true'
         name: Where main stands before the fix
         id: git
-        run: echo "before=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: printf 'before=%s\nsince=%s\n' "$(git rev-parse HEAD)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - if: steps.gate.outputs.fix == 'true'
         name: Claude fixes main
+        id: claude
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -208,6 +210,16 @@ jobs:
           bot_name: ${{ env.BOT_NAME }}
           # Claude's steps, commands and refusals go to the run's summary page.
           display_report: true
+          # Its run ends with its first answer, so a command left in the background is never heard of again. A whole
+          # check takes longer than the 2 minutes after which a command would be moved there: it gets 30.
+          settings: |
+            {
+              "env": {
+                "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+                "BASH_DEFAULT_TIMEOUT_MS": "1800000",
+                "BASH_MAX_TIMEOUT_MS": "1800000"
+              }
+            }
           claude_args: |
             --max-turns 80
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(git:*),Bash(gh:*),Bash(cd:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(grep:*),Bash(find:*)${{ inputs.allowed-tools != '' && format(',{0}', inputs.allowed-tools) || '' }}"
@@ -218,6 +230,8 @@ jobs:
             ${{ steps.run.outputs.sha }}, in run ${{ env.RUN_ID }}
             (${{ steps.run.outputs.url }}). The branch is checked out. ${{ (steps.setup_app.outcome == 'failure' || steps.setup_project.outcome == 'failure') && 'Setting the project up failed, such as installing its packages, so that may be what broke: start there, and set it up yourself once it is fixed.' || 'The project tools and dependencies are set up.' }}
             Follow `CLAUDE.md` and the rules it loads, as any session does.
+            Nobody answers you, and your run ends with your first answer: write it only once you have pushed a fix, opened
+            an issue, or found that neither is needed, never to wait for something.
 
             ${{ github.event.action == 'branch-failed' && env.ABOUT_BRANCH || '' }}
             ## Steps
@@ -271,6 +285,7 @@ jobs:
           # Its own commits, not those of others that it only pulled in.
           if ! git log --format=%ae "$BEFORE..HEAD" | grep -qxF "$BOT_EMAIL" || ! git merge-base --is-ancestor HEAD "origin/$BRANCH"; then
             echo "Claude pushed no fix."
+            echo "none=true" >> "$GITHUB_OUTPUT"
           elif [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
             echo "announce=true" >> "$GITHUB_OUTPUT"
             if [[ "$BRANCH" == to-main/* ]]; then printf 'branch=%s\ncommit=%s\n' "$BRANCH" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; fi
@@ -283,6 +298,38 @@ jobs:
           event: ${{ steps.pushed.outputs.branch != '' && 'branch-changed' || 'main-changed' }}
           branch: ${{ steps.pushed.outputs.branch }}
           commit: ${{ steps.pushed.outputs.commit }}
+      # Claude may end without a word all the same, such as out of turns or refused a command it needs. A branch would then
+      # stay out of main with nobody told. Its last words and what it was refused say why.
+      - if: ${{ !cancelled() && steps.pushed.outputs.none == 'true' }}
+        name: Neither a fix nor an issue, so open one
+        id: silent
+        env:
+          BRANCH: ${{ steps.run.outputs.branch }}
+          BEFORE: ${{ steps.git.outputs.before }}
+          SINCE: ${{ steps.git.outputs.since }}
+          RUN_URL: ${{ steps.run.outputs.url }}
+          CHECK: ${{ steps.run.outputs.check }}
+          SAID: ${{ steps.claude.outputs.execution_file }}
+          THIS_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mark="<!-- failing check: $CHECK -->"
+          [ "$(git rev-parse "origin/$BRANCH")" = "$BEFORE" ] || { echo "$BRANCH has moved on, so it is tested again."; exit 0; }
+          changed=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&since=$SINCE&per_page=100")
+          if jq -e --arg mark "$mark" 'any(.[]; .pull_request == null and ((.body // "") | contains($mark)))' <<< "$changed" > /dev/null; then
+            echo "An issue tells of it."
+            exit 0
+          fi
+          {
+            echo "CI failed on ${BEFORE:0:7}: $RUN_URL. Claude was to fix it and ended with neither a fix nor an issue: $THIS_RUN."
+            [[ "$BRANCH" != to-main/* ]] || echo "This work isn't in \`main\` yet: pushing its fix to the same branch gets it there."
+            if [ -s "$SAID" ]; then
+              jq -r '[.[] | select(.type == "result")] | last // {} |
+                "\nIts last words:\n", ((.result // .subtype // "none") | split("\n")[] | "> " + .),
+                ([.permission_denials[]? | (.tool_input.command // .tool_name) | split("\n")[0]] | unique | if . == [] then empty else "\nWhat it was refused:\n", (.[] | "    " + .) end)' "$SAID" \
+                || echo "What it said can't be read."
+            fi
+            printf '\n_Generated by Claude Code_\n%s\n' "$mark"
+          } | gh issue create --repo "$GITHUB_REPOSITORY" --title "CI fails on $BRANCH, and Claude ended without fixing it" --body-file -
 
   # A check that passes again leaves nothing to say in the issues opened above about it. Only that check's: CI
   # passing says nothing of a nightly check that still fails. Each issue names its check in a mark at its end, and the
