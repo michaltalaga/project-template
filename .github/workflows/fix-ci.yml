@@ -4,11 +4,14 @@
 # closed once the check that failed passes again (main-passed). The project's
 # caller listens for CI's announcements main-failed and main-passed
 # (repository_dispatch) and passes the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
+# It does the same for a branch on its way into main that into-main.yml announces
+# as failed (branch-failed): the fix goes to that branch, is announced
+# (branch-changed), and the issue is closed once the branch is in main (branch-merged).
 # A caller that still listens for its CI with workflow_run works too, and gets
 # its CI started by name, but its issues stay open.
 #
 # Security: this has secrets and a write token, so it only runs for a check of
-# the default branch of the project's own repository, started by a push, by hand,
+# the default branch, or of a branch to-main/<topic>, of the project's own repository, started by a push, by hand,
 # by an announcement or on a schedule: only people and workflows that may write
 # to the repository start those, send an announcement, or set a schedule, which
 # runs as the default branch has it. A pull request's run, or a fork's, never
@@ -65,7 +68,7 @@ env:
 jobs:
   fix:
     if: >-
-      (github.event_name == 'repository_dispatch' && github.event.action == 'main-failed') ||
+      (github.event_name == 'repository_dispatch' && (github.event.action == 'main-failed' || github.event.action == 'branch-failed')) ||
       (github.event_name == 'workflow_run' &&
       github.event.workflow_run.conclusion == 'failure' &&
       github.event.workflow_run.head_branch == github.event.repository.default_branch &&
@@ -83,20 +86,49 @@ jobs:
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       TESTS_JOB: ${{ inputs.tests-job }}
       CI_WORKFLOW: ${{ inputs.ci-workflow }}
+      # What the prompt adds for a branch on its way into main.
+      ABOUT_BRANCH: |
+        ## This is not the default branch
+
+        The branch holds one piece of work on its way into `main`. The workflow that failed checks it, merges it into
+        `main` once the check passes, and then deletes it. So these go before the steps below:
+
+        - What broke is most likely among the branch's own commits: `git log origin/main..HEAD`. If `main` itself has the
+          fault, fix it here all the same.
+        - When every test passed and only the job "Merge into main" failed, the branch and `main` change the same lines:
+          `git merge origin/main`, and resolve each conflict so that what both sides meant still holds.
+        - Run only what failed, never the whole check (steps 3 and 5): the workflow checks everything again before
+          anything reaches `main`.
+        - In step 6, when the branch has moved on or is gone, someone took it over: push nothing and stop.
+          Never push to `main`.
+        - An issue (step 7) says that this work isn't in `main` yet, and that pushing its fix to the same branch gets it there.
     steps:
       # The run is read from GitHub, not taken from the event. An announcement comes from the run's last job,
       # so the run is waited for until it ends, which takes seconds, and its log is complete.
+      # A branch's run may be one that an announcement started, which GitHub counts to the default branch, so the branch
+      # and its commit are taken from the event.
       - name: Read the failed run
         id: run
+        env:
+          FAILED_BRANCH: ${{ github.event.action == 'branch-failed' && github.event.client_payload.branch || '' }}
+          FAILED_COMMIT: ${{ github.event.action == 'branch-failed' && github.event.client_payload.commit || '' }}
         run: |
           [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::The event names no run."; exit 1; }
           timeout 600 gh run watch "$RUN_ID" --repo "$GITHUB_REPOSITORY" --interval 10 > /dev/null || true
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '
-            "sha=\(.head_sha)", "branch=\(.head_branch)", "url=\(.html_url)", "workflow=\(.workflow_id)",
-            "author=\(.head_commit.author.email)", "event=\(.event)"' >> "$GITHUB_OUTPUT"
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          of_run() { jq -r "$1" <<< "$run"; }
+          sha=$(of_run .head_sha); branch=$(of_run .head_branch); author=$(of_run .head_commit.author.email); check=$(of_run .workflow_id)
+          if [ -n "$FAILED_BRANCH$FAILED_COMMIT" ]; then
+            [[ "$FAILED_BRANCH" =~ ^to-main/[A-Za-z0-9._/-]+$ && "$FAILED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The event names no branch on its way into main."; exit 1; }
+            sha="$FAILED_COMMIT"; branch="$FAILED_BRANCH"; check="$check $FAILED_BRANCH"
+            author=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq .commit.author.email)
+          fi
+          printf '%s\n' "sha=$sha" "branch=$branch" "author=$author" "check=$check" \
+            "url=$(of_run .html_url)" "workflow=$(of_run .workflow_id)" "event=$(of_run .event)" >> "$GITHUB_OUTPUT"
       # Claude starts only when the tests failed, on a run of the default branch started by a push, by hand, by
       # an announcement or on a schedule, on the newest run of that workflow there (a later one tells whether main
-      # is still broken), and on a commit that isn't its own.
+      # is still broken), and on a commit that isn't its own. On a branch on its way into main, any failed job counts,
+      # as a conflict keeps it out of main too, for as long as the branch still stands at the commit that failed.
       - name: Should Claude fix it?
         id: gate
         env:
@@ -104,11 +136,22 @@ jobs:
           EVENT: ${{ steps.run.outputs.event }}
           WORKFLOW_ID: ${{ steps.run.outputs.workflow }}
           HEAD_AUTHOR: ${{ steps.run.outputs.author }}
+          HEAD_SHA: ${{ steps.run.outputs.sha }}
         run: |
+          own=false; [ "$HEAD_AUTHOR" = "$BOT_EMAIL" ] && own=true
+          if [[ "$BRANCH" == to-main/* ]]; then
+            tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null) || tip=""
+            echo "branch: $BRANCH, failed at $HEAD_SHA, now at ${tip:-nothing}; the fixer's own commit: $own"
+            fix=false; report=false
+            if [ "$tip" = "$HEAD_SHA" ]; then
+              if [ "$own" = true ]; then report=true; else fix=true; fi
+            fi
+            printf 'fix=%s\nreport=%s\n' "$fix" "$report" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           failed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
             | jq --arg suffix "$TESTS_JOB" '[.jobs[] | select(.name | endswith($suffix)) | .conclusion] | any(. == "failure")')
           newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW_ID/runs?branch=$BRANCH&per_page=1" --jq '.workflow_runs[0].id')
-          own=false; [ "$HEAD_AUTHOR" = "$BOT_EMAIL" ] && own=true
           started=false; case "$EVENT" in push|workflow_dispatch|repository_dispatch|schedule) started=true ;; esac
           echo "tests failed: $failed; branch: $BRANCH, started by $EVENT; newest run of its workflow: $newest (this one: $RUN_ID); the fixer's own commit: $own"
           fix=false; report=false
@@ -123,12 +166,12 @@ jobs:
           BRANCH: ${{ steps.run.outputs.branch }}
           HEAD_SHA: ${{ steps.run.outputs.sha }}
           RUN_URL: ${{ steps.run.outputs.url }}
-          WORKFLOW_ID: ${{ steps.run.outputs.workflow }}
+          CHECK: ${{ steps.run.outputs.check }}
         run: |
           gh issue create --repo "$GITHUB_REPOSITORY" \
             --title "CI still fails on $BRANCH after Claude's fix" \
             --body "CI failed on ${HEAD_SHA:0:7}, a fix Claude pushed: $RUN_URL. Claude tries once per broken commit, so a person needs to look.
-          <!-- failing check: $WORKFLOW_ID -->"
+          <!-- failing check: $CHECK -->"
       - if: steps.gate.outputs.fix == 'true'
         uses: actions/checkout@v7
         with:
@@ -174,6 +217,7 @@ jobs:
             (${{ steps.run.outputs.url }}). The branch is checked out. ${{ (steps.setup_app.outcome == 'failure' || steps.setup_project.outcome == 'failure') && 'Setting the project up failed, such as installing its packages, so that may be what broke: start there, and set it up yourself once it is fixed.' || 'The project tools and dependencies are set up.' }}
             Follow `CLAUDE.md` and the rules it loads, as any session does.
 
+            ${{ github.event.action == 'branch-failed' && env.ABOUT_BRANCH || '' }}
             ## Steps
 
             1. See what failed: `gh run view ${{ env.RUN_ID }} --log-failed`.
@@ -209,7 +253,7 @@ jobs:
             - Never revert someone's commit: fix forward, or open an issue.
             - Never force-push or rewrite history, and push only to `${{ steps.run.outputs.branch }}`.
             - End every issue with `_Generated by Claude Code_` and, on a line of its own after it, this mark, by which
-              the issue is closed once this check passes again: `<!-- failing check: ${{ steps.run.outputs.workflow }} -->`
+              the issue is closed once this check passes again: `<!-- failing check: ${{ steps.run.outputs.check }} -->`
       # A push made with this run's token starts no workflow, so CI is told of the fix: by an announcement,
       # or, for a caller that still listens with workflow_run, by starting it by name.
       # Even in a cancelled run: a fix pushed just before would otherwise never be tested.
@@ -220,25 +264,31 @@ jobs:
           BRANCH: ${{ steps.run.outputs.branch }}
           BEFORE: ${{ steps.git.outputs.before }}
         run: |
-          git fetch --quiet origin "$BRANCH"
+          # A branch on its way into main is gone once it is merged.
+          git fetch --quiet origin "$BRANCH" || { echo "$BRANCH is gone."; exit 0; }
           # Its own commits, not those of others that it only pulled in.
           if ! git log --format=%ae "$BEFORE..HEAD" | grep -qxF "$BOT_EMAIL" || ! git merge-base --is-ancestor HEAD "origin/$BRANCH"; then
             echo "Claude pushed no fix."
           elif [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
             echo "announce=true" >> "$GITHUB_OUTPUT"
+            if [[ "$BRANCH" == to-main/* ]]; then printf 'branch=%s\ncommit=%s\n' "$BRANCH" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; fi
           else
             gh workflow run "$CI_WORKFLOW" --ref "$BRANCH" --repo "$GITHUB_REPOSITORY"
           fi
       - if: always() && steps.pushed.outputs.announce == 'true'
         uses: michaltalaga/project-template/.github/actions/announce@main
         with:
-          event: main-changed
+          event: ${{ steps.pushed.outputs.branch != '' && 'branch-changed' || 'main-changed' }}
+          branch: ${{ steps.pushed.outputs.branch }}
+          commit: ${{ steps.pushed.outputs.commit }}
 
   # A check that passes again leaves nothing to say in the issues opened above about it. Only that check's: CI
-  # passing says nothing of a nightly check that still fails. Each issue names its check in a mark at its end.
+  # passing says nothing of a nightly check that still fails. Each issue names its check in a mark at its end, and the
+  # branch, where it was one on its way into main: that has nothing more to say once the branch is in main. A branch
+  # that is main now, commit for commit, passed all that CI checks there.
   close-issues:
     name: Close the issues about it
-    if: github.event_name == 'repository_dispatch' && github.event.action == 'main-passed'
+    if: github.event_name == 'repository_dispatch' && (github.event.action == 'main-passed' || github.event.action == 'branch-merged')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -247,14 +297,24 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RUN_ID: ${{ github.event.client_payload.run }}
+      EVENT: ${{ github.event.action }}
+      COMMIT: ${{ github.event.client_payload.commit }}
+      BRANCH: ${{ github.event.client_payload.branch }}
+      CI_WORKFLOW: ${{ inputs.ci-workflow }}
     steps:
       - name: Close the issues about the check that passed
         id: close
         run: |
           [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "The event names no run, so no issue is closed."; exit 0; }
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
-          mark="<!-- failing check: $(jq -r .workflow_id <<< "$run") -->"
-          passed=$(jq -r '"\(.name) passed on \(.head_sha[0:7]): \(.html_url)"' <<< "$run")
+          check=$(jq -r .workflow_id <<< "$run")
+          if [ "$EVENT" = branch-merged ]; then
+            check="$check $BRANCH"
+          elif [ -n "$BRANCH" ]; then
+            check=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$CI_WORKFLOW" --jq .id)
+          fi
+          mark="<!-- failing check: $check -->"
+          passed=$(jq -r --arg commit "$COMMIT" '"\(.name) passed on \(($commit | select(. != "")) // .head_sha | .[0:7]): \(.html_url)"' <<< "$run")
           open=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100")
           for issue in $(jq -r --arg mark "$mark" '.[] | select(.pull_request == null and ((.body // "") | contains($mark))) | .number' <<< "$open"); do
             gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --reason completed --comment "$passed"

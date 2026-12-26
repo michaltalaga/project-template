@@ -4,8 +4,8 @@ Lasting decisions, {{ owner_name }}'s preferences and hard-won facts, one line e
 
 ## Decisions
 
-- Claude runs in GitHub Actions only to fix failing Dependabot PRs, to fix CI that fails on `main` (once per broken commit, pushing its fix to `main` like any session), and for the weekly docs cleanup; never on anyone else's PR: those runs hold secrets and a write token.
-- Docs cleanup reaches `main` through a pull request that {{ owner_name }} reviews, because it deletes text. All other work merges straight into `main`.
+- Claude runs in GitHub Actions only to fix failing Dependabot PRs, to fix CI that fails on `main`{% if test_before_main %} or on a branch on its way there{% endif %} (once per broken commit, pushing its fix {% if test_before_main %}to where it failed{% else %}to `main` like any session{% endif %}), and for the weekly docs cleanup; never on anyone else's PR: those runs hold secrets and a write token.
+- Docs cleanup reaches `main` through a pull request that {{ owner_name }} reviews, because it deletes text. All other work {% if test_before_main %}goes into `main` by itself, once CI has passed it on its branch{% else %}merges straight into `main`{% endif %}.
 
 ## Preferences
 

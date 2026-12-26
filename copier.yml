@@ -52,6 +52,12 @@ own_ci:
   help: Does the project run its own CI? Then it gets no CI, Dependabot check, Dependabot fixer or Dependabot settings from here, and its CI announces its result on main itself; the CI fixer and Dependabot's caller of dependabot-after-ci.yml still come from here (README)
   default: false
 
+test_before_main:
+  type: bool
+  help: Should CI test work before it is in main? Then whoever has some pushes it to a branch to-main/<topic>, which CI merges into main once it passes; otherwise everybody pushes to main, and CI tests it there
+  default: false
+  when: "{{ not own_ci }}"
+
 check_command:
   type: str
   help: The command, run in the app's folder, that checks everything; Claude runs it to find a failure of CI and to check its fix

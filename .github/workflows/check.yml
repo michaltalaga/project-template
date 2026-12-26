@@ -1,5 +1,6 @@
 # Shared: the full check of a project. Projects call it from their CI and their
-# Dependabot check, at @main, so a change here reaches every project at once.
+# Dependabot check, and into-main.yml calls it, at @main, so a change here
+# reaches every project at once.
 #
 # It runs the app's `check` script on one machine. An app whose check is slow
 # splits it into scripts named `ci:<part>` in its package.json instead: each
@@ -14,6 +15,20 @@ on:
         description: Folder that holds the app's package.json
         type: string
         required: true
+      ref:
+        description: The commit to check; the one the run is for when empty
+        type: string
+        default: ""
+      into:
+        description: >-
+          The branch that commit is to go into: a change to it that is only Markdown outside the app can't break it,
+          so nothing runs and the check passes. Empty to check whatever changed.
+        type: string
+        default: ""
+    outputs:
+      ran:
+        description: '"true" when the app was checked, "false" when there was nothing to check'
+        value: ${{ jobs.parts.outputs.scripts != '[]' }}
 
 permissions:
   contents: read
@@ -30,16 +45,26 @@ jobs:
         id: list
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_DIR: ${{ inputs.app-dir }}
           PACKAGE_JSON: ${{ inputs.app-dir }}/package.json
+          COMMIT: ${{ inputs.ref || github.sha }}
+          INTO: ${{ inputs.into }}
         run: |
-          scripts=$(gh api "repos/$GITHUB_REPOSITORY/contents/${PACKAGE_JSON#./}?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw" \
+          scripts=$(gh api "repos/$GITHUB_REPOSITORY/contents/${PACKAGE_JSON#./}?ref=$COMMIT" -H "Accept: application/vnd.github.raw" \
             | jq -c '[.scripts // {} | keys_unsorted[] | select(startswith("ci:"))] | if length == 0 then ["check"] else . end')
+          if [ -n "$INTO" ] && [ "$APP_DIR" != . ]; then
+            # GitHub lists at most 300 files of a comparison: with that many, some may be missing, so the app is checked.
+            only_docs=$(gh api "repos/$GITHUB_REPOSITORY/compare/$INTO...$COMMIT" \
+              | jq --arg app "$APP_DIR/" '[.files[] | .filename, (.previous_filename // empty)] | length < 300 and all(endswith(".md") and (startswith($app) | not))')
+            if [ "$only_docs" = true ]; then scripts='[]'; fi
+          fi
           echo "Parts: $scripts"
           echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
 
   part:
     name: ${{ matrix.script }}
     needs: parts
+    if: needs.parts.outputs.scripts != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -48,6 +73,8 @@ jobs:
         script: ${{ fromJSON(needs.parts.outputs.scripts) }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - uses: michaltalaga/project-template/.github/actions/setup-node-app@main
         with:
           app-dir: ${{ inputs.app-dir }}
@@ -66,14 +93,15 @@ jobs:
     # fix-dependabot.yml and fix-ci.yml find this job by its name: it fails when any part failed. In a run that a newer
     # commit cancelled it doesn't run at all, so no fixer takes that run for a failure.
     name: Tests
-    needs: part
+    needs: [parts, part]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every part passed
         env:
+          SCRIPTS: ${{ needs.parts.outputs.scripts }}
           RESULT: ${{ needs.part.result }}
         run: |
-          echo "The parts: $RESULT"
-          [ "$RESULT" = success ]
+          echo "The parts, $SCRIPTS: $RESULT"
+          [ "$SCRIPTS" = '[]' ] || [ "$RESULT" = success ]

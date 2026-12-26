@@ -1,0 +1,133 @@
+# Shared: tests a branch on its way into main and merges it once it passes, so main holds only what works and a
+# failure stays with the work that caused it. Whoever has work for main pushes it to a branch to-main/<topic>;
+# the branch goes once it is merged. The project's caller runs this for each push to such a branch and for the
+# announcement that a workflow pushed to one (branch-changed), as GitHub starts nothing for such a push by itself.
+#
+# Branches are tested side by side, each as it was pushed. Where main moved on meanwhile, what comes of the merge
+# is tested by CI on main (main-changed). Where it didn't, the very commit that passed is main now, so it isn't
+# tested twice (main-passed). A branch that fails, or that main has moved on too far for a merge, is announced
+# (branch-failed), for Fix CI.
+#
+# A change of only Markdown outside the app can't break it, so it is merged at once, untested.
+#
+# Security: this has a write token, so it acts only on branches of the project's own repository, which only those
+# who may push to it can push or announce.
+name: Into main
+
+on:
+  workflow_call:
+    inputs:
+      app-dir:
+        description: Folder that holds the app's package.json
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  branch:
+    name: Which branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      name: ${{ steps.read.outputs.name }}
+      commit: ${{ steps.read.outputs.commit }}
+    steps:
+      - name: Read the branch and its commit
+        id: read
+        env:
+          NAME: ${{ github.event.client_payload.branch || github.ref_name }}
+          COMMIT: ${{ github.event.client_payload.commit || github.sha }}
+        run: |
+          [[ "$NAME" =~ ^to-main/[A-Za-z0-9._/-]+$ ]] || { echo "::error::Not a branch on its way into main: name it to-main/<topic>, of letters, digits, dots, dashes and underscores."; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The event names no commit."; exit 1; }
+          printf 'name=%s\ncommit=%s\n' "$NAME" "$COMMIT" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: branch
+    # A newer push to a branch ends the check of its older one. Only the check: a merge under way isn't cut off.
+    concurrency:
+      group: into-main-${{ needs.branch.outputs.name }}
+      cancel-in-progress: true
+    uses: michaltalaga/project-template/.github/workflows/check.yml@main
+    with:
+      app-dir: ${{ inputs.app-dir }}
+      ref: ${{ needs.branch.outputs.commit }}
+      into: main
+
+  merge:
+    name: Merge into main
+    needs: [branch, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Merge the branch and delete it
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ needs.branch.outputs.name }}
+          COMMIT: ${{ needs.branch.outputs.commit }}
+          TESTED: ${{ needs.check.outputs.ran }}
+          ATTEMPTS: 5
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          stands_at_commit() { [ "$(gh api "$repo/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null)" = "$COMMIT" ]; }
+          if ! stands_at_commit; then
+            echo "$BRANCH has moved on: its newer push has a run of its own." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          title=$(gh api "$repo/commits/$COMMIT" --jq '.commit.message | split("\n")[0]') || title="$COMMIT"
+          merged=""
+          # Another branch may be merged at the same moment, so main is read again each time.
+          for (( attempt = 1; attempt <= ATTEMPTS; attempt++ )); do
+            case "$(gh api "$repo/compare/main...$COMMIT?per_page=1" --jq .status)" in
+              identical | behind)
+                merged="$COMMIT"; event=""; break ;;
+              ahead)
+                if gh api -X PATCH "$repo/git/refs/heads/main" --silent -f sha="$COMMIT" -F force=false; then merged="$COMMIT"; event=main-passed; break; fi ;;
+              diverged)
+                if answer=$(gh api -X POST "$repo/merges" --jq .sha -f base=main -f head="$COMMIT" -f commit_message="Merge $BRANCH: $title" 2>&1) && [ -n "$answer" ]; then merged="$answer"; event=main-changed; break; fi
+                if [[ "$answer" == *"HTTP 409"* ]]; then echo "::error::$BRANCH and main change the same lines, so merge main into it by hand."; exit 1; fi
+                echo "$answer" ;;
+            esac
+            sleep "$attempt"
+          done
+          [ -n "$merged" ] || { echo "::error::$BRANCH couldn't be merged into main."; exit 1; }
+          # What nobody tested because it can't break the app says nothing of whether main works.
+          [ "$TESTED" = true ] || event=""
+          if stands_at_commit; then gh api -X DELETE "$repo/git/refs/heads/$BRANCH" --silent; fi
+          echo "$BRANCH is in main, at $merged." | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'commit=%s\nevent=%s\n' "$merged" "$event" >> "$GITHUB_OUTPUT"
+      - if: steps.merge.outputs.commit != ''
+        uses: michaltalaga/project-template/.github/actions/announce@main
+        with:
+          event: branch-merged
+          branch: ${{ needs.branch.outputs.name }}
+          commit: ${{ steps.merge.outputs.commit }}
+          run: ${{ github.run_id }}
+      - if: steps.merge.outputs.event != ''
+        uses: michaltalaga/project-template/.github/actions/announce@main
+        with:
+          event: ${{ steps.merge.outputs.event }}
+          branch: ${{ needs.branch.outputs.name }}
+          commit: ${{ steps.merge.outputs.commit }}
+          run: ${{ github.run_id }}
+
+  failed:
+    name: Announce the failure
+    needs: [branch, check, merge]
+    if: ${{ !cancelled() && (needs.check.result == 'failure' || needs.merge.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: michaltalaga/project-template/.github/actions/announce@main
+        with:
+          event: branch-failed
+          branch: ${{ needs.branch.outputs.name }}
+          commit: ${{ needs.branch.outputs.commit }}
+          run: ${{ github.run_id }}

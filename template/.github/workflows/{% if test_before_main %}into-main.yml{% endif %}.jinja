@@ -1,0 +1,25 @@
+# Tests each branch to-main/<topic> with project-template's shared workflow, merges it into main once it passes, and deletes it:
+# that is how work gets into main (CLAUDE.md, "How we work"). What becomes of it is announced: branch-merged or branch-failed, and
+# main-passed when main is now the very commit that passed, or main-changed, which has CI test main, when it was merged with newer work.
+name: Into main
+# A run is named after its commit in the Actions list: GitHub does it for a push, where this is empty, but not for an announced change.
+run-name: "{% raw %}${{ github.event.client_payload.title }}{% endraw %}"
+
+on:
+  push:
+    branches: ["to-main/**"]
+  # A workflow pushed to such a branch: GitHub starts no workflow for a push made with a run's own token.
+  repository_dispatch:
+    types: [branch-changed]
+
+permissions:
+  contents: read
+
+jobs:
+  into-main:
+    name: Into main
+    uses: michaltalaga/project-template/.github/workflows/into-main.yml@main
+    permissions:
+      contents: write
+    with:
+      app-dir: {{ app_dir }}

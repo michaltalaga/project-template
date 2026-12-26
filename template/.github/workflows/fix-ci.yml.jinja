@@ -1,21 +1,26 @@
 # Runs Claude Code once when CI announces that main failed its tests (main-failed), through project-template's
 # shared workflow, which also holds the security checks: Claude fixes main and announces the change, or opens an
 # issue saying why it can't, and closes it once CI passes again (main-passed). Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
+{%- if test_before_main %}
+# It does the same for work that couldn't get into main (branch-failed), on its branch to-main/<topic>, until that is merged (branch-merged).
+{%- endif %}
 {%- if own_ci %}
 # The project's own CI announces main-failed, and its own .github/actions/setup sets up the check (the template's README).
 {%- endif %}
 name: Fix CI
 # In the Actions list, a run says what it does, not the name of the event that started it.
-run-name: "{% raw %}${{ github.event.action == 'main-failed' && 'CI failed, Claude fixes it' || 'CI passed, nothing to fix' }}: ${{ github.event.client_payload.title || github.event.client_payload.commit }}{% endraw %}"
+run-name: "{% raw %}${{ {% endraw %}{% if test_before_main %}endsWith(github.event.action, '-failed'){% else %}github.event.action == 'main-failed'{% endif %}{% raw %} && 'CI failed, Claude fixes it' || 'CI passed, nothing to fix' }}: ${{ github.event.client_payload.title || github.event.client_payload.commit }}{% endraw %}"
 
 on:
   repository_dispatch:
-    types: [main-failed, main-passed]
+    types: [main-failed, main-passed{% if test_before_main %}, branch-failed, branch-merged{% endif %}]
 
 # One fix at a time, for the newest result: once a newer commit passes there is nothing left to fix (main-passed ends
 # the fix under way and closes the issues about it), and one that fails is fixed in place of the older.
+{%- if test_before_main %} Each branch on its
+# way into main is fixed on its own, beside the others.{% endif %}
 concurrency:
-  group: fix-ci
+  group: fix-ci{% if test_before_main %}{% raw %}-${{ startsWith(github.event.action, 'branch-') && github.event.client_payload.branch || 'main' }}{% endraw %}{% endif %}
   cancel-in-progress: true
 
 permissions:

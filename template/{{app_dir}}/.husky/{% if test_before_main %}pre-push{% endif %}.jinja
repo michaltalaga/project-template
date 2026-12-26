@@ -1,0 +1,9 @@
+# Claude's work gets into main by a branch that CI tests and merges (CLAUDE.md, "How we work"), so a push of its own to main is refused.
+# A person's isn't, and neither is one by a workflow.
+if [ -z "$CLAUDECODE" ] || [ -n "$GITHUB_ACTIONS" ]; then exit 0; fi
+while read -r _ _ target _; do
+  if [ "$target" = refs/heads/main ]; then
+    echo "Not to main: git push origin HEAD:to-main/<topic>. CI tests that branch and merges it into main once it passes." >&2
+    exit 1
+  fi
+done

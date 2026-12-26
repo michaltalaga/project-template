@@ -7,10 +7,14 @@ inputs:
   event:
     description: >-
       What happened: main-changed (a workflow pushed to main), main-passed or main-failed (CI's result on main),
-      live-moved (the branch live moved forward)
+      branch-changed (a workflow pushed to a branch on its way into main), branch-merged or branch-failed (what became
+      of such a branch), live-moved (the branch live moved forward)
     required: true
   commit:
     description: The commit it happened to; empty for main-changed
+    default: ""
+  branch:
+    description: The branch on its way into main that it happened to, or that the commit came from
     default: ""
   run:
     description: The id of the run it happened in, for listeners that read it
@@ -23,6 +27,7 @@ runs:
       env:
         EVENT: ${{ inputs.event }}
         COMMIT: ${{ inputs.commit }}
+        BRANCH: ${{ inputs.branch }}
         RUN: ${{ inputs.run }}
         # Sending the event needs the job's permission contents: write.
         GH_TOKEN: ${{ github.token }}
@@ -30,5 +35,5 @@ runs:
         # The commit's first line, by which listeners name their runs in the Actions list. Without it, the event still goes.
         title=$(gh api "repos/$GITHUB_REPOSITORY/commits/${COMMIT:-HEAD}" --jq '.commit.message | split("\n")[0]') || title=""
         gh api "repos/$GITHUB_REPOSITORY/dispatches" --silent \
-          -f event_type="$EVENT" -f "client_payload[commit]=$COMMIT" -f "client_payload[run]=$RUN" -f "client_payload[title]=$title"
+          -f event_type="$EVENT" -f "client_payload[commit]=$COMMIT" -f "client_payload[branch]=$BRANCH" -f "client_payload[run]=$RUN" -f "client_payload[title]=$title"
         echo "Announced $EVENT${COMMIT:+ for $COMMIT}." | tee -a "$GITHUB_STEP_SUMMARY"

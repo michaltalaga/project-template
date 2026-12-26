@@ -4,10 +4,13 @@
 # Each time: its workflows are valid and call the shared ones with the right inputs, npm ci takes its lock file, its hook
 # tests and `npm run check` pass, its cloud environment setup runs every piece in order and goes on after
 # a failure, its pre-commit hook formats staged files, and copying the template again leaves the
-# app's package.json alone. With its own CI, also: it gets the CI fixer and Dependabot's caller, with
-# its answers. With the defaults, also: a newer commit cancels the CI run of an older one; lint tells node:test calls from forgotten awaits,
+# app's package.json alone. A third time only what differs when work is tested before it is in main: its workflows
+# are valid, Claude's own pushes to main are refused, and one to a branch on its way there isn't. With its own CI,
+# also: it gets the CI fixer and Dependabot's caller, with its answers. With the defaults, also: a newer commit cancels the CI run of an older one; lint tells node:test calls from forgotten awaits,
 # and neither the project nor the template holds a JavaScript file. Then: the CI fixer announces only fixes of its own that
-# it pushed, and closes its issues once the check they tell of passes; an announcement carries the commit's title; and in a project made from two
+# it pushed, starts on a branch only while that stands at the commit that failed, and closes its issues once the check they tell of passes;
+# a branch that passed is merged into main, forward or beside newer work, and deleted, but not when it has moved on or conflicts with main;
+# the check runs nothing for a branch that changes only Markdown outside the app; an announcement carries the commit's title; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
 # its own, refuses a working tree with changes, and stops at a conflict.
 # Needs node, npm, git, uv, jq and shellcheck.
@@ -23,6 +26,36 @@ caller_inputs() { uvx --quiet --with pyyaml python -I -c 'import json, sys, yaml
 
 # workflow_part <workflow> <key>: what a workflow holds under a top-level key, as JSON with sorted keys.
 workflow_part() { uvx --quiet --with pyyaml python -I -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1])).get(sys.argv[2]), sort_keys=True, separators=(",", ":")))' "$1" "$2"; }
+
+# lint_workflows: checks the project's workflows with the shared ones and the shared actions wired in locally.
+lint_workflows() {
+step "Lint the workflows, with the shared ones wired in locally"
+LINT="$WORK/lint/.github/workflows"
+mkdir -p "$LINT"
+for file in "$ROOT"/.github/workflows/*.yml; do cp "$file" "$LINT/shared-$(basename "$file")"; done
+cp "$PROJECT"/.github/workflows/*.yml "$LINT/"
+# The own setup action that a project with its own CI has, which its callers run.
+mkdir -p "$WORK/lint/.github/actions/setup"
+cat > "$WORK/lint/.github/actions/setup/action.yml" <<'YAML'
+name: Set up the project
+description: A project's own setup, which fix-dependabot.yml and fix-ci.yml run with full "true" when their setup is "project"
+inputs:
+  full:
+    description: Set up everything the project's check needs ("true")
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo "Everything set up for the check."
+YAML
+sed -i 's#michaltalaga/project-template/\.github/workflows/\([a-z-]*\.yml\)@main#./.github/workflows/shared-\1#' "$LINT"/*.yml
+# The shared actions too, so their inputs are checked where they are used.
+cp -r "$ROOT"/.github/actions/* "$WORK/lint/.github/actions/"
+sed -i 's#michaltalaga/project-template/\.github/actions/\([a-z-]*\)@main#./.github/actions/\1#' "$LINT"/*.yml
+git -C "$WORK/lint" init --quiet
+(cd "$WORK/lint" && uvx --from actionlint-py actionlint)
+}
 
 # check_project <variant> <app_dir> <own_ci>. Its body keeps no indent, so the heredocs in it stay as they are.
 check_project() {
@@ -69,32 +102,10 @@ step "A newer result of CI ends the fix under way, and starts one only when it f
 [ "$(workflow_part "$PROJECT/.github/workflows/fix-ci.yml" concurrency)" = '{"cancel-in-progress":true,"group":"fix-ci"}' ] || { echo "fix-ci.yml's concurrency: $(workflow_part "$PROJECT/.github/workflows/fix-ci.yml" concurrency)"; exit 1; }
 grep -qF 'types: [main-failed, main-passed]' "$PROJECT/.github/workflows/fix-ci.yml" || { echo "fix-ci.yml doesn't listen for both results of CI"; exit 1; }
 
-step "Lint the workflows, with the shared ones wired in locally"
-LINT="$WORK/lint/.github/workflows"
-mkdir -p "$LINT"
-for file in "$ROOT"/.github/workflows/*.yml; do cp "$file" "$LINT/shared-$(basename "$file")"; done
-cp "$PROJECT"/.github/workflows/*.yml "$LINT/"
-# The own setup action that a project with its own CI has, which its callers run.
-mkdir -p "$WORK/lint/.github/actions/setup"
-cat > "$WORK/lint/.github/actions/setup/action.yml" <<'YAML'
-name: Set up the project
-description: A project's own setup, which fix-dependabot.yml and fix-ci.yml run with full "true" when their setup is "project"
-inputs:
-  full:
-    description: Set up everything the project's check needs ("true")
-    default: "false"
-runs:
-  using: composite
-  steps:
-    - shell: bash
-      run: echo "Everything set up for the check."
-YAML
-sed -i 's#michaltalaga/project-template/\.github/workflows/\([a-z-]*\.yml\)@main#./.github/workflows/shared-\1#' "$LINT"/*.yml
-# The shared actions too, so their inputs are checked where they are used.
-cp -r "$ROOT"/.github/actions/* "$WORK/lint/.github/actions/"
-sed -i 's#michaltalaga/project-template/\.github/actions/\([a-z-]*\)@main#./.github/actions/\1#' "$LINT"/*.yml
-git -C "$WORK/lint" init --quiet
-(cd "$WORK/lint" && uvx --from actionlint-py actionlint)
+lint_workflows
+
+step "Only a project that asks for it has its work tested before it is in main"
+if [ -e "$PROJECT/.github/workflows/into-main.yml" ] || [ -e "$APP/.husky/pre-push" ]; then echo "It got into-main.yml or the pre-push hook"; exit 1; fi
 
 step "Install the app"
 git -C "$PROJECT" init --quiet --initial-branch main
@@ -136,6 +147,27 @@ grep -q '"ownedByTheProject": true' "$APP/package.json" || { echo "Copying the t
 }
 
 check_project root-app-own-ci . true
+
+VARIANT=test-before-main
+WORK="$WORK_ALL/$VARIANT"
+PROJECT="$WORK/project"
+step "Render a project that has its work tested before it is in main"
+uvx copier copy --quiet --defaults --vcs-ref HEAD --data project_name="Template Test" --data test_before_main=true "$ROOT" "$PROJECT"
+[ "$(workflow_part "$PROJECT/.github/workflows/fix-ci.yml" concurrency)" = '{"cancel-in-progress":true,"group":"fix-ci-${{ startsWith(github.event.action, '"'branch-'"') && github.event.client_payload.branch || '"'main'"' }}"}' ] || { echo "fix-ci.yml's concurrency: $(workflow_part "$PROJECT/.github/workflows/fix-ci.yml" concurrency)"; exit 1; }
+lint_workflows
+
+step "Claude's own push to main is refused; one to a branch on its way there, a person's and a workflow's aren't"
+HOOK="$PROJECT/app/.husky/pre-push"
+# pushes <branch> [NAME=value…]: whether the hook lets a push to that branch through, "yes" or "no", in that environment.
+pushes() {
+  local branch=$1; shift
+  if echo "refs/heads/work 1111 refs/heads/$branch 0000" | env -u CLAUDECODE -u GITHUB_ACTIONS "$@" sh -e "$HOOK" 2> /dev/null; then echo yes; else echo no; fi
+}
+[ "$(pushes main CLAUDECODE=1)" = no ] || { echo "Claude could push to main"; exit 1; }
+[ "$(pushes to-main/topic CLAUDECODE=1)" = yes ] || { echo "Claude couldn't push a branch on its way into main"; exit 1; }
+[ "$(pushes main)" = yes ] || { echo "A person couldn't push to main"; exit 1; }
+[ "$(pushes main CLAUDECODE=1 GITHUB_ACTIONS=true)" = yes ] || { echo "A workflow couldn't push to main"; exit 1; }
+
 check_project default app false
 
 step "Lint lets node:test calls float, but not a forgotten await"
@@ -205,29 +237,195 @@ commit_as "$FIX/fixer" "$BOT"
 git -C "$FIX/fixer" push --quiet origin main
 [ "$(announces)" = yes ] || { echo "It didn't announce the fix it pushed"; exit 1; }
 
+step "The CI fixer's fix of a branch on its way into main is announced with that branch; one that is gone by then, not at all"
+git -C "$FIX/person" push --quiet origin HEAD:to-main/topic
+git clone --quiet --branch to-main/topic "$FIX/origin.git" "$FIX/branch-fixer"
+before=$(git -C "$FIX/branch-fixer" rev-parse HEAD)
+commit_as "$FIX/branch-fixer" "$BOT"
+git -C "$FIX/branch-fixer" push --quiet origin HEAD:to-main/topic
+# branch_announced: what the step hands on of the branch the fixer worked on.
+branch_announced() {
+  : > "$FIX/output"
+  (cd "$FIX/branch-fixer" && BRANCH=to-main/topic BEFORE="$before" BOT_EMAIL="$BOT" GITHUB_EVENT_NAME=repository_dispatch GITHUB_OUTPUT="$FIX/output" bash -e "$FIX/pushed.sh" > /dev/null 2>&1)
+  tr '\n' ' ' < "$FIX/output"
+}
+[ "$(branch_announced)" = "announce=true branch=to-main/topic commit=$(git -C "$FIX/branch-fixer" rev-parse HEAD) " ] || { echo "It handed on: $(branch_announced)"; exit 1; }
+git -C "$FIX/person" push --quiet origin --delete to-main/topic
+[ -z "$(branch_announced)" ] || { echo "It announced a branch that is gone"; exit 1; }
+
+step "The CI fixer starts on a branch only while it stands at the commit that failed, and reports its own"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["fix"]["steps"] if step.get("id") == "gate"))' "$FIXER" > "$FIX/gate.sh"
+mkdir -p "$FIX/gate-bin"
+# A stand-in for gh: it knows only where the branch stands, or that it is gone when TIP is empty.
+printf '#!/usr/bin/env bash\n[ -n "$TIP" ] || { echo "{\\"message\\":\\"Not Found\\"}"; exit 1; }\necho "$TIP"\n' > "$FIX/gate-bin/gh"
+chmod +x "$FIX/gate-bin/gh"
+# gate <tip> <author>: what the step decides about a failure at commit aaa.
+gate() {
+  : > "$FIX/output"
+  PATH="$FIX/gate-bin:$PATH" TIP="$1" HEAD_AUTHOR="$2" HEAD_SHA=aaa BRANCH=to-main/topic BOT_EMAIL="$BOT" GITHUB_REPOSITORY=owner/name GITHUB_OUTPUT="$FIX/output" bash -e "$FIX/gate.sh" > /dev/null
+  tr '\n' ' ' < "$FIX/output"
+}
+[ "$(gate aaa person@example.com)" = "fix=true report=false " ] || { echo "A failed branch: $(gate aaa person@example.com)"; exit 1; }
+[ "$(gate aaa "$BOT")" = "fix=false report=true " ] || { echo "A failed fix of its own: $(gate aaa "$BOT")"; exit 1; }
+[ "$(gate bbb person@example.com)$(gate "" person@example.com)" = "fix=false report=false fix=false report=false " ] || { echo "A branch that moved on, then one that is gone: $(gate bbb person@example.com)$(gate "" person@example.com)"; exit 1; }
+
 step "A check that passes closes the CI fixer's issues about it, and no others"
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["close-issues"]["steps"] if step.get("id") == "close"))' "$FIXER" > "$FIX/close.sh"
 mkdir -p "$FIX/bin"
-# A stand-in for gh: run 7 is of workflow 11, issues 1 and 4 tell of that one, and it writes down each issue closed.
+# A stand-in for gh: run 7 is of workflow 11, issues 1 and 4 tell of that one, issue 6 of a branch that it checked, and issue 7 of the
+# project's CI, workflow 20. It writes down each issue closed.
 cat > "$FIX/bin/gh" <<'SH'
 #!/usr/bin/env bash
 case "$1 $2" in
   "api "*/actions/runs/7) echo '{"workflow_id":11,"name":"CI","head_sha":"0123456789","html_url":"https://example.com/7"}' ;;
-  "api "*/issues\?*) echo '[{"number":1,"body":"Why.\n<!-- failing check: 11 -->"},{"number":2,"body":"Another check.\n<!-- failing check: 112 -->"},{"number":3,"body":null},{"number":4,"body":"<!-- failing check: 11 -->\n"},{"number":5,"body":"<!-- failing check: 11 -->","pull_request":{}}]' ;;
+  "api "*/issues\?*) echo '[{"number":1,"body":"Why.\n<!-- failing check: 11 -->"},{"number":2,"body":"Another check.\n<!-- failing check: 112 -->"},{"number":3,"body":null},{"number":4,"body":"<!-- failing check: 11 -->\n"},{"number":5,"body":"<!-- failing check: 11 -->","pull_request":{}},{"number":6,"body":"<!-- failing check: 11 to-main/topic -->"},{"number":7,"body":"<!-- failing check: 20 -->"}]' ;;
+  "api "*/actions/workflows/ci.yml) echo 20 ;;
   "issue close") echo "$3" >> "$CLOSED" ;;
   *) echo "Unexpected: gh $*" >&2; exit 1 ;;
 esac
 SH
 chmod +x "$FIX/bin/gh"
-# closed <run>: the issues closed when that run is announced as passed.
+# closed <run> [event] [branch]: the issues closed when that run is announced as passed, or as that event, of that branch.
 closed() {
   : > "$FIX/closed"
-  PATH="$FIX/bin:$PATH" CLOSED="$FIX/closed" RUN_ID="$1" GITHUB_REPOSITORY=owner/name bash -e "$FIX/close.sh" > /dev/null
+  PATH="$FIX/bin:$PATH" CLOSED="$FIX/closed" RUN_ID="$1" EVENT="${2:-main-passed}" BRANCH="${3:-}" COMMIT="" CI_WORKFLOW=ci.yml GITHUB_REPOSITORY=owner/name bash -e "$FIX/close.sh" > /dev/null
   tr '\n' ' ' < "$FIX/closed"
 }
 [ "$(closed 7)" = "1 4 " ] || { echo "It closed: $(closed 7)"; exit 1; }
 [ -z "$(closed "")" ] || { echo "It closed issues when the event named no run"; exit 1; }
+[ "$(closed 7 branch-merged to-main/topic)" = "6 " ] || { echo "A merged branch closed: $(closed 7 branch-merged to-main/topic)"; exit 1; }
+[ "$(closed 7 main-passed to-main/topic)" = "7 " ] || { echo "A branch that is main now closed: $(closed 7 main-passed to-main/topic)"; exit 1; }
 [ "$(grep -c '<!-- failing check: ' "$FIXER")" = 3 ] || { echo "The mark is not in all three places: both kinds of issue, and where they are closed"; exit 1; }
+
+VARIANT=into-main
+MERGE="$WORK_ALL/into-main"
+mkdir -p "$MERGE/bin"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["merge"]["steps"] if step.get("id") == "merge"))' "$ROOT/.github/workflows/into-main.yml" > "$MERGE/merge.sh"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["parts"]["steps"] if step.get("id") == "list"))' "$ROOT/.github/workflows/check.yml" > "$MERGE/parts.sh"
+# A stand-in for gh over a real repository, $MERGE/origin.git, that does what GitHub does for the few calls the step makes.
+cat > "$MERGE/bin/gh" <<'SH'
+#!/usr/bin/env bash
+on() { git --git-dir "$ORIGIN" "$@"; }
+method=GET; path=""; sha=""; head=""; message=""
+shift
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -X) method=$2; shift ;;
+    -f | -F) case "$2" in sha=*) sha=${2#*=} ;; head=*) head=${2#*=} ;; commit_message=*) message=${2#*=} ;; esac; shift ;;
+    --jq | -H) shift ;;
+    --silent) ;;
+    *) path=$1 ;;
+  esac
+  shift
+done
+path=${path#repos/owner/name/}
+case "$method $path" in
+  "GET git/ref/heads/"*) on rev-parse --verify --quiet "refs/heads/${path#git/ref/heads/}" || { echo '{"message":"Not Found"}'; exit 1; } ;;
+  "GET commits/"*) on log -1 --format=%s "${path#commits/}" ;;
+  "GET compare/"*)
+    range=${path#compare/}; range=${range%%\?*}
+    read -r behind ahead < <(on rev-list --left-right --count "$range")
+    if [ "$behind" = 0 ] && [ "$ahead" = 0 ]; then echo identical; elif [ "$behind" = 0 ]; then echo ahead; elif [ "$ahead" = 0 ]; then echo behind; else echo diverged; fi ;;
+  "PATCH git/refs/heads/main")
+    # Somebody else's work gets into main at that very moment, once.
+    if [ -n "$RACE" ] && [ ! -e "$RACED" ]; then touch "$RACED"; on update-ref refs/heads/main "$RACE"; fi
+    on merge-base --is-ancestor main "$sha" || { echo "gh: Update is not a fast forward (HTTP 422)" >&2; exit 1; }
+    on update-ref refs/heads/main "$sha" ;;
+  "POST merges")
+    tree=$(on merge-tree --write-tree main "$head" 2> /dev/null) || { echo "gh: Merge conflict (HTTP 409)" >&2; exit 1; }
+    commit=$(on -c user.name=test -c user.email=test@example.com commit-tree "$tree" -p main -p "$head" -m "$message")
+    on update-ref refs/heads/main "$commit"; echo "$commit" ;;
+  "DELETE git/refs/heads/"*) on update-ref -d "refs/heads/${path#git/refs/heads/}" ;;
+  *) echo "Unexpected: $method $path" >&2; exit 1 ;;
+esac
+SH
+chmod +x "$MERGE/bin/gh"
+work() { git -C "$MERGE/work" -c user.name=test -c user.email=test@example.com -c advice.detachedHead=false "$@"; }
+in_origin() { git --git-dir "$MERGE/origin.git" "$@"; }
+# commit_file <start> <file> <content>: a commit on top of that one that changes one file, whose name it prints.
+commit_file() { work switch --quiet --detach "$1" && echo "$3" > "$MERGE/work/$2" && work add --all && work commit --quiet -m "Change $2" && work rev-parse HEAD; }
+# start: main at BASE, and the branch to-main/topic one commit, WORK_COMMIT, further.
+start() {
+  work push --quiet --force origin "$BASE:refs/heads/main" "$WORK_COMMIT:refs/heads/to-main/topic"
+  rm -f "$MERGE/raced"
+}
+# into_main [tested] [race]: runs the step for WORK_COMMIT and prints the event it hands on, or "failed", or "left alone".
+into_main() {
+  : > "$MERGE/output"
+  if ! PATH="$MERGE/bin:$PATH" ORIGIN="$MERGE/origin.git" RACE="${2:-}" RACED="$MERGE/raced" BRANCH=to-main/topic COMMIT="$WORK_COMMIT" TESTED="${1:-true}" ATTEMPTS=3 GITHUB_REPOSITORY=owner/name \
+    GITHUB_OUTPUT="$MERGE/output" GITHUB_STEP_SUMMARY=/dev/null bash -e "$MERGE/merge.sh" > "$MERGE/log" 2>&1; then echo failed; return; fi
+  if [ -s "$MERGE/output" ]; then sed -n 's/^event=//p' "$MERGE/output"; else echo "left alone"; fi
+}
+has_branch() { in_origin rev-parse --verify --quiet refs/heads/to-main/topic > /dev/null; }
+expect() { [ "$1" = "$2" ] || { echo "$3: expected \"$2\", got \"$1\""; cat "$MERGE/log"; exit 1; }; }
+git init --quiet --bare --initial-branch main "$MERGE/origin.git"
+git clone --quiet "$MERGE/origin.git" "$MERGE/work" 2> /dev/null
+work commit --quiet --allow-empty -m "Base"
+BASE=$(work rev-parse HEAD)
+WORK_COMMIT=$(commit_file "$BASE" mine.txt one)
+BESIDE=$(commit_file "$BASE" theirs.txt one)
+CONFLICT=$(commit_file "$BASE" mine.txt two)
+
+step "A branch that passed is main now, commit for commit, when main hasn't moved, and is deleted"
+start
+expect "$(into_main)" main-passed "Its event"
+expect "$(in_origin rev-parse main)" "$WORK_COMMIT" "main"
+if has_branch; then echo "The branch is still there"; exit 1; fi
+
+step "It is merged with newer work, for CI to test on main, also when that got there at the same moment"
+start
+work push --quiet origin "$BESIDE:refs/heads/main"
+expect "$(into_main)" main-changed "Its event"
+expect "$(in_origin rev-list --count --merges main) $(in_origin ls-tree --name-only main | tr '\n' ' ')" "1 mine.txt theirs.txt " "main's merges and files"
+if has_branch; then echo "The branch is still there"; exit 1; fi
+start
+expect "$(into_main true "$BESIDE")" main-changed "Its event after a race"
+expect "$(in_origin ls-tree --name-only main | tr '\n' ' ')" "mine.txt theirs.txt " "main's files after a race"
+
+step "A branch that nobody tested, as it can't break the app, is merged and says nothing of main"
+start
+expect "$(into_main false)" "" "Its event"
+expect "$(in_origin rev-parse main)" "$WORK_COMMIT" "main"
+
+step "A branch that conflicts with main fails and stays, and main stays as it was"
+start
+work push --quiet origin "$CONFLICT:refs/heads/main"
+expect "$(into_main)" failed "Its end"
+expect "$(in_origin rev-parse main)" "$CONFLICT" "main"
+has_branch || { echo "The branch is gone"; exit 1; }
+
+step "A branch with a newer push is left to that push's own run"
+start
+work push --quiet --force origin "$BESIDE:refs/heads/to-main/topic"
+expect "$(into_main)" "left alone" "Its end"
+expect "$(in_origin rev-parse main)" "$BASE" "main"
+has_branch || { echo "The branch is gone"; exit 1; }
+
+step "The check runs nothing for a branch that changes only Markdown outside the app, and everything for any other"
+mkdir -p "$MERGE/parts-bin"
+# A stand-in for gh: an app in two parts, and a branch that changes the files in FILES.
+cat > "$MERGE/parts-bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$2" in
+  */contents/*) echo '{"scripts":{"check":"x","ci:one":"x","ci:two":"x"}}' ;;
+  */compare/main...abc) jq -n '{files: ($ENV.FILES | split(" ") | map({filename: .}))}' ;;
+  *) echo "Unexpected: gh $*" >&2; exit 1 ;;
+esac
+SH
+chmod +x "$MERGE/parts-bin/gh"
+# parts <files> [into] [app folder]: the scripts the check runs for a branch that changes those files.
+parts() {
+  : > "$MERGE/output"
+  PATH="$MERGE/parts-bin:$PATH" FILES="$1" INTO="${2-main}" APP_DIR="${3:-app}" PACKAGE_JSON=app/package.json COMMIT=abc GITHUB_REPOSITORY=owner/name GITHUB_OUTPUT="$MERGE/output" bash -e "$MERGE/parts.sh" > "$MERGE/log"
+  sed -n 's/^scripts=//p' "$MERGE/output"
+}
+ALL='["ci:one","ci:two"]'
+expect "$(parts "README.md docs/memory.md")" "[]" "Only docs"
+expect "$(parts "README.md app/README.md")" "$ALL" "Markdown of the app"
+expect "$(parts "README.md scripts/x.ts")" "$ALL" "Docs and a script"
+expect "$(parts "README.md" "")" "$ALL" "Docs, not on their way into a branch"
+expect "$(parts "README.md" main .)" "$ALL" "Docs of an app at the root"
+expect "$(parts "$(seq -f "%g.md" -s " " 300)")" "$ALL" "More files than GitHub lists"
 
 VARIANT=announce
 ANNOUNCE="$WORK_ALL/announce"
@@ -245,7 +443,7 @@ chmod +x "$ANNOUNCE/bin/gh"
 # announced <title>: the title the event carries when GitHub gives this one for the commit.
 announced() {
   rm -f "$ANNOUNCE/sent"
-  PATH="$ANNOUNCE/bin:$PATH" TITLE="$1" SENT="$ANNOUNCE/sent" EVENT=main-changed COMMIT="" RUN="" GITHUB_REPOSITORY=owner/name GITHUB_STEP_SUMMARY=/dev/null bash -e "$ANNOUNCE/run.sh" > /dev/null
+  PATH="$ANNOUNCE/bin:$PATH" TITLE="$1" SENT="$ANNOUNCE/sent" EVENT=main-changed COMMIT="" BRANCH="" RUN="" GITHUB_REPOSITORY=owner/name GITHUB_STEP_SUMMARY=/dev/null bash -e "$ANNOUNCE/run.sh" > /dev/null
   sed -n 's/^client_payload\[title\]=//p' "$ANNOUNCE/sent"
 }
 step "An announcement carries the commit's title, and is sent without one too"

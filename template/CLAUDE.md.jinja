@@ -68,10 +68,13 @@ Nothing is done until it is tested. Every change is covered by tests in the same
 - When you add the unit test config, set coverage thresholds in it, and never lower them.
 - Run the full check (`{% if app_path %}cd {{ app_dir }} && {% endif %}npm run check`) before you call work finished. After changing a hook in `.claude/hooks/` or a script in `.github/scripts/`, also run `node --test ".claude/hooks/*.test.ts"` (and `".github/scripts/*.test.ts"` when there are any).
 - CI runs `check`, or, where the app's `package.json` has scripts named `ci:<part>`, each part on a machine of its own, all at the same time. The parts must together cover everything `check` does: what you add to `check`, add to a part too.
+{%- if test_before_main %}
+- CI tests work before it is in `main`, on a branch of its own ("Getting work into `main`" below), and tests `main` again where it merged that work with somebody else's.
+{%- endif %}
 {%- if not own_ci %}
 - A newer push to `main` cancels the CI run of an older one, so a cancelled run is no failure: the newest run tells whether `main` works.
 {%- endif %}
-- When CI fails on `main`, the workflow "Fix CI" has Claude fix it, so two don't fix the same failure: if your own push broke `main`, cancel that run and fix it yourself, as you know what you meant; otherwise leave it to Fix CI.
+- When CI fails on `main`{% if test_before_main %} or on a branch on its way there{% endif %}, the workflow "Fix CI" has Claude fix it, so two don't fix the same failure: if your own push {% if test_before_main %}failed{% else %}broke `main`{% endif %}, cancel that run and fix it yourself, as you know what you meant; otherwise leave it to Fix CI.
 
 ## Documentation
 
@@ -80,10 +83,14 @@ Write as little as needed. The code is the source of truth for how things work, 
 ## How we work
 
 - **Answers.** Short and to the point. Elaborate only when asked. No speculation. Avoid AI jargon; {{ owner_name }} is technical but not an AI expert.
-- **Cloud sessions** (each has its own copy of the repository): work directly on `main` and push to `main` when done, whatever the size of the task. Push no other branch, not even when the session was given a name for one, and not for a trial: a cloud session is refused when it deletes a branch on GitHub, so each one stays until {{ owner_name }} removes it. Try things in the session itself. The one exception, which should almost never come up, is what only GitHub can run and would break `main` there: then name the branch in your last reply, with the command that deletes it.
+- **Cloud sessions** (each has its own copy of the repository): work directly on `main`{% if test_before_main %}, whatever the size of the task, and push it to `to-main/<topic>` when done (below). Push no other branch{% else %} and push to `main` when done, whatever the size of the task. Push no other branch{% endif %}, not even when the session was given a name for one, and not for a trial: a cloud session is refused when it deletes a branch on GitHub, so each one stays until {{ owner_name }} removes it. Try things in the session itself. The one exception, which should almost never come up, is what only GitHub can run and would break `main` there: then name the branch in your last reply, with the command that deletes it.
 - **Cloud environment setup** lives in the repository: `scripts/cloud-environment-setup.sh` runs each piece in `scripts/cloud-environment-setup.d/`, and a new setup step is a new piece there. The environment's "Setup script" field holds only the line that runs every repository's: `for setup in */scripts/cloud-environment-setup.sh; do [ ! -f "$setup" ] || bash "$setup"; done`.
 - **Local sessions, small change** (a few lines, docs, a single focused fix): commit directly on `main`.
-- **Local sessions, larger change** (a feature, a refactor, several files): work on a branch in a new git worktree (`git worktree add ../{{ project_slug }}-<topic> -b <topic>`), then merge it into `main`.
+- **Local sessions, larger change** (a feature, a refactor, several files): work on a branch in a new git worktree (`git worktree add ../{{ project_slug }}-<topic> -b <topic>`), then {% if test_before_main %}push it to `to-main/<topic>` (below){% else %}merge it into `main`{% endif %}.
+{%- if test_before_main %}
+- **Getting work into `main`.** When the work is done and agreed as ready, `git push origin HEAD:to-main/<topic>`: every change, documentation too, and never to `main` itself. CI tests that branch, merges it into `main` once it passes, commits as they are, and deletes it. Don't open a pull request, don't ask what to merge, and don't wait for it: what fails, or conflicts with `main`, Claude fixes on that branch ("Fix CI") or tells of in an issue. To change it on the way, push to the same branch again (with `--force` after a rebase). Until you have seen it in `main`, say that it is on its way there.
+{%- else %}
 - **Merging.** When the work is done and agreed as ready, merge it straight into `main` and push. Don't open a pull request and don't ask what to merge.
-- **Before merging.** Many sessions run in parallel. Pull and rebase on the latest `main`, then make sure the build and all tests (unit and E2E) pass.
+{%- endif %}
+- **Before {% if test_before_main %}that push{% else %}merging{% endif %}.** Many sessions run in parallel. Pull and rebase on the latest `main`, then make sure the build and all tests (unit and E2E) pass.
 - **Commits.** Keep them small, one step each, with a clear message saying what changed and why.
