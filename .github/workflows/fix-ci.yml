@@ -100,6 +100,9 @@ jobs:
           fault, fix it here all the same.
         - When only the job "Look for conflicts with main" or "Merge into main" failed, the branch and `main` change the same lines:
           `git merge origin/main`, and resolve each conflict so that what both sides meant still holds.
+          A file that no one can merge by hand, such as a screenshot, is made anew from the merged code: take `main`'s for
+          now (`git checkout --theirs <file>`), resolve the rest, then run what makes it, for a screenshot
+          `cd ${{ inputs.app-dir }} && npx playwright test <its spec> --update-snapshots=all`, look at it, and keep only the files that conflicted.
         - When only the job "Type-check it joined with main" failed, the branch works and `main` works, but not together:
           `git merge origin/main`, then make the two fit.
         - Run only what failed, never the whole check (steps 3 and 5): the workflow checks everything again before
@@ -237,6 +240,7 @@ jobs:
             ${{ steps.run.outputs.sha }}, in run ${{ env.RUN_ID }}
             (${{ steps.run.outputs.url }}). The branch is checked out. ${{ (steps.setup_app.outcome == 'failure' || steps.setup_project.outcome == 'failure') && 'Setting the project up failed, such as installing its packages, so that may be what broke: start there, and set it up yourself once it is fixed.' || 'The project tools and dependencies are set up.' }}
             Follow `CLAUDE.md` and the rules it loads, as any session does.
+            A command that starts by setting a variable is refused. Run the app's own from inside `${{ inputs.app-dir }}/`; its browser, where it has one, is installed.
             Nobody answers you, and your run ends with your first answer: write it only once you have pushed a fix, opened
             an issue, or found that neither is needed, never to wait for something.
 
