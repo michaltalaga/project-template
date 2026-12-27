@@ -444,7 +444,7 @@ BESIDE=$(commit_file "$BASE" theirs.txt one)
 CONFLICT=$(commit_file "$BASE" mine.txt two)
 
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["joined"]["steps"] if step.get("id") == "join"))' "$ROOT/.github/workflows/into-main.yml" > "$MERGE/join.sh"
-# joined: what the type-check is told of WORK_COMMIT joined with the main of now: "new=true" where that is something nobody checked yet.
+# joined: what the check is told of WORK_COMMIT joined with the main of now: "new=true" where that is something nobody checked yet.
 joined() {
   rm -rf "$MERGE/joined"; : > "$MERGE/output"
   git clone --quiet "$MERGE/origin.git" "$MERGE/joined"
@@ -462,6 +462,25 @@ expect "$(git -C "$MERGE/joined" ls-files | tr '\n' ' ')" "mine.txt theirs.txt "
 start
 work push --quiet origin "$CONFLICT:refs/heads/main"
 expect "$(joined)" "" "Joined with work on the same lines"
+
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["joined"]["steps"] if step.get("id") == "check"))' "$ROOT/.github/workflows/into-main.yml" > "$MERGE/check.sh"
+# An npm whose tests fail where a file named broken.txt is, or both changes are and don't fit.
+mkdir -p "$MERGE/npm"
+printf '%s\n' '#!/usr/bin/env bash' '[ "${!#}" != test:joined ] || { [ ! -e broken.txt ] && ! { [ -n "$CLASH" ] && [ -e mine.txt ] && [ -e theirs.txt ]; }; }' > "$MERGE/npm/npm"
+chmod +x "$MERGE/npm/npm"
+# check_joined [clash]: whether what "joined" has joined may go into main; with an argument, the two changes don't fit.
+check_joined() { (cd "$MERGE/joined" && CLASH="${1:-}" PATH="$MERGE/npm:$PATH" bash -e "$MERGE/check.sh") > "$MERGE/log" 2>&1 && echo passed || echo failed; }
+
+step "What fails only joined with main is held up, but not what main alone fails"
+start
+work push --quiet origin "$BESIDE:refs/heads/main"
+joined > /dev/null
+expect "$(check_joined)" "passed" "Two that fit"
+joined > /dev/null
+expect "$(check_joined clash)" "failed" "Two that don't fit"
+work push --quiet origin "$(commit_file "$BESIDE" broken.txt one):refs/heads/main"
+joined > /dev/null
+expect "$(check_joined)" "passed" "Joined with a main that is broken by itself"
 
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["conflict"]["steps"] if step.get("id") == "look"))' "$ROOT/.github/workflows/into-main.yml" > "$MERGE/look.sh"
 # conflict: what is said of WORK_COMMIT and the main of now before anything is tested: nothing where the two can be joined.
@@ -522,7 +541,7 @@ has_branch || { echo "The branch is gone"; exit 1; }
 step "Notes are joined, one by one"
 node --test "$ROOT"/.github/actions/join-notes/*.test.ts > "$MERGE/log" || { cat "$MERGE/log"; exit 1; }
 
-step "A branch that conflicts with main only in the notes both sides added is tested, type-checked and merged with both"
+step "A branch that conflicts with main only in the notes both sides added is tested, checked and merged with both"
 # notes <start> <note…>: a commit on top of that one that adds these lines to the notes, whose name it prints.
 notes() { work switch --quiet --detach "$1" && mkdir -p "$MERGE/work/docs" && printf '%s\n' "${@:2}" >> "$MERGE/work/docs/memory.md" && work add --all && work commit --quiet -m "Note" && work rev-parse HEAD; }
 NOTED=$(notes "$BASE" "# Notes" "" "- Old")
@@ -532,7 +551,7 @@ THEIRS=$(notes "$NOTED" "- Theirs")
 start
 work push --quiet --force origin "$THEIRS:refs/heads/main"
 expect "$(conflict)" "" "Before it is tested"
-expect "$(joined)" "new=true" "Joined for the type-check"
+expect "$(joined)" "new=true" "Joined for the check"
 expect "$(into_main)" main-changed "Its event"
 expect "$(in_origin show main:docs/memory.md | tr '\n' ' ')" "# Notes  - Old - Mine - Theirs " "main's notes"
 expect "$(in_origin rev-list --parents -1 main | cut -d' ' -f2-)" "$THEIRS $WORK_COMMIT" "What main was merged from"

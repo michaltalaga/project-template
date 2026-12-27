@@ -7,8 +7,8 @@
 # both sides wrote (docs/memory.md) are joined instead, as every piece of work adds one: .github/actions/join-notes.
 #
 # Branches are tested side by side, each as it was pushed. Where main moved on meanwhile, what comes of the merge
-# is type-checked first, which takes a minute and finds most of what two changes break only together, and then
-# tested by CI on main (main-changed). Where it didn't, the very commit that passed is main now, so it isn't
+# is type-checked first, and tested by the app's script `test:joined`, if it has one: its quick tests, which find most
+# of what two changes break only together. Then CI tests all of it on main (main-changed). Where it didn't, the very commit that passed is main now, so it isn't
 # tested twice (main-passed). A branch that fails, or that main has moved on too far for a merge, is announced
 # (branch-failed), for Fix CI.
 #
@@ -99,11 +99,11 @@ jobs:
 
   joined:
     # A job of its own, as it runs the project's code: the one that merges holds a write token.
-    name: Type-check it joined with main
+    name: Check it joined with main
     needs: [branch, check]
     if: needs.check.outputs.ran == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -130,10 +130,21 @@ jobs:
           node-version-file: ${{ inputs.app-dir }}/.nvmrc
           cache: npm
           cache-dependency-path: ${{ inputs.app-dir }}/package-lock.json
-      - name: Type-check
+      - name: Type-check it and run its quick tests
+        id: check
         if: steps.join.outputs.new == 'true'
         working-directory: ${{ inputs.app-dir }}
-        run: npm ci && npm run --if-present typecheck
+        run: |
+          works() { npm ci && npm run --if-present typecheck && npm run --if-present test:joined; }
+          if works; then exit 0; fi
+          # While main is broken by itself, every branch would fail here for it, and each be mended on its own.
+          echo "Joined with main it fails. Does main alone?"
+          git checkout --quiet --force --detach origin/main
+          if works; then
+            echo "::error::The branch works and main works, but not together: merge main into it, and make the two fit."
+            exit 1
+          fi
+          echo "::warning::main fails by itself, so the branch isn't held up for it."
 
   merge:
     name: Merge into main
