@@ -103,11 +103,11 @@ jobs:
       allowed-tools: ${{ inputs.allowed-tools }}
       announce: ${{ inputs.announce }}
 
-  # Claude merges a PR it fixed with the run's own token, which starts no workflow. With announce, the fix job announces it.
+  # A PR that Claude fixed is merged with the run's own token, which starts no workflow. With announce, the fix job announces it.
   start-ci:
     name: Start CI on main
     needs: fix
-    if: needs.fix.result == 'success' && !inputs.announce
+    if: ${{ !cancelled() && needs.fix.result != 'skipped' && !inputs.announce }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -118,7 +118,7 @@ jobs:
       PR: ${{ github.event.workflow_run.pull_requests[0].number }}
       CI_WORKFLOW: ${{ inputs.ci-workflow }}
     steps:
-      - name: Start CI on main, if Claude merged the PR
+      - name: Start CI on main, if the fixed PR was merged
         run: |
           state=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
           echo "The PR is $state."

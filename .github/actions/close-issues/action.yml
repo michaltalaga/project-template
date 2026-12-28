@@ -9,7 +9,7 @@ inputs:
     description: The workflow whose failures the issues tell of, by its file name or its id
     required: true
   branch:
-    description: The branch to-main/<topic> that is in main now; main for a check of main itself
+    description: The branch that is in main now, to-main/<topic> or Dependabot's; main for a check of main itself
     default: main
   commit:
     description: The commit that passed; the run's own when empty
@@ -31,10 +31,12 @@ runs:
       run: |
         repo="repos/$GITHUB_REPOSITORY"
         check=$(gh api "$repo/actions/workflows/$WORKFLOW" --jq .id)
-        [ "$BRANCH" = main ] || check="$check $BRANCH"
-        mark="<!-- failing check: $check -->"
         passed=$(gh api "$repo/actions/runs/$RUN" | jq -r --arg commit "$COMMIT" '"\(.name) passed on \(($commit | select(. != "")) // .head_sha | .[0:7]): \(.html_url)"')
         open=$(gh api "$repo/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100")
-        for issue in $(jq -r --arg mark "$mark" '.[] | select(.pull_request == null and ((.body // "") | contains($mark))) | .number' <<< "$open"); do
+        # A branch that is in main leaves nothing to say, whichever check it failed: Dependabot's fail another one first.
+        for issue in $(jq -r --arg check "$check" --arg branch "$BRANCH" '
+          def tells: [(.body // "") | scan("<!-- failing check: ([0-9]+)(?: (\\S+))? -->")]
+            | any(.[]; if $branch == "main" then . == [$check, null] else .[1] == $branch end);
+          .[] | select(.pull_request == null and tells) | .number' <<< "$open"); do
           gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --reason completed --comment "$passed"
         done

@@ -1,6 +1,12 @@
 # Shared: checks a Dependabot PR and merges it into main when the check passes,
-# then has the project's CI test main. When the check fails, fix-dependabot.yml
-# hands the PR to Claude. The project's caller runs this for Dependabot PRs only.
+# then has the project's CI test main. The project's caller runs this for
+# Dependabot PRs only.
+#
+# When the check fails, Claude fixes the update. In a project that tests work
+# before it is in main (into-main.yml), the PR's branch then goes the way of any
+# other work that failed there: it is announced as branch-failed, Fix CI fixes it
+# or opens an issue, and into-main.yml tests the fix and merges it. Elsewhere,
+# fix-dependabot.yml does all of that.
 name: Dependabot check
 
 on:
@@ -16,6 +22,10 @@ on:
         default: ci.yml
       announce:
         description: Announce main-changed after the merge, for a CI that listens for it, in place of starting ci-workflow
+        type: boolean
+        default: false
+      test-before-main:
+        description: The project tests work before it is in main, so a branch that fails is announced as branch-failed, for its Fix CI
         type: boolean
         default: false
 
@@ -52,3 +62,20 @@ jobs:
       - if: ${{ !inputs.announce }}
         name: Start CI on main
         run: gh workflow run "${{ inputs.ci-workflow }}" --ref main --repo "${{ github.repository }}"
+
+  # The run's last job, as Fix CI waits for the run to end and reads its log.
+  failed:
+    name: Announce the failure
+    needs: check
+    if: ${{ !cancelled() && inputs.test-before-main && needs.check.result == 'failure' && github.event.pull_request.user.login == 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: michaltalaga/project-template/.github/actions/announce@main
+        with:
+          event: branch-failed
+          branch: ${{ github.event.pull_request.head.ref }}
+          commit: ${{ github.event.pull_request.head.sha }}
+          run: ${{ github.run_id }}

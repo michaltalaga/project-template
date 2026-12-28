@@ -8,7 +8,7 @@ run-name: "{% raw %}${{ github.event.client_payload.title }}{% endraw %}"
 on:
   push:
     branches: ["to-main/**"]
-  # A workflow pushed to such a branch: GitHub starts no workflow for a push made with a run's own token.
+  # A workflow pushed to such a branch, or to one of Dependabot's: GitHub starts no workflow for a push made with a run's own token.
   repository_dispatch:
     types: [branch-changed]
 

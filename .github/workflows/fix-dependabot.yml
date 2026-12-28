@@ -2,7 +2,12 @@
 # tests on a Dependabot PR. The project's caller listens for that check with
 # workflow_run and passes the Actions secret CLAUDE_CODE_OAUTH_TOKEN. For a
 # project whose own CI checks pull requests, dependabot-after-ci.yml calls this
-# when that CI failed.
+# when that CI failed. A project that tests work before it is in main doesn't call
+# it: its Fix CI fixes updates too (dependabot-check.yml).
+#
+# Claude only commits a fix. The steps after it test that, push it and merge the
+# PR, so none of it hangs on how Claude's run ends. When the PR isn't merged, a
+# comment on it says why, and this run fails: an update is never left without a word.
 #
 # Security: workflow_run has secrets and a write token, so this only runs for
 # runs started by dependabot[bot] on a dependabot/* branch of the project's own
@@ -36,7 +41,7 @@ on:
         type: string
         default: ""
       announce:
-        description: Announce main-changed when Claude merged the PR, for a CI that listens for it
+        description: Announce main-changed once the fixed PR is merged, for a CI that listens for it
         type: boolean
         default: false
     secrets:
@@ -56,23 +61,28 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       startsWith(github.event.workflow_run.head_branch, 'dependabot/')
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
       actions: read
       contents: write
       pull-requests: write
     steps:
       # Start Claude only when the tests failed, not when e.g. the merge
-      # step hit a conflict (Dependabot rebases those by itself).
+      # step hit a conflict (Dependabot rebases those by itself), and only while the
+      # branch stands at the commit that failed: a newer one has a check of its own.
       - name: Did the tests fail?
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           TESTS_JOB: ${{ inputs.tests-job }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           failed=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}/jobs?per_page=100" \
             | jq --arg suffix "$TESTS_JOB" '[.jobs[] | select(.name | endswith($suffix)) | .conclusion] | any(. == "failure")')
-          echo "tests failed: $failed"
+          tip=$(gh api "repos/${{ github.repository }}/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null) || tip=""
+          echo "tests failed: $failed, at $HEAD_SHA; the branch is now at ${tip:-nothing}"
+          [ "$tip" = "$HEAD_SHA" ] || failed=false
           echo "tests_failed=$failed" >> "$GITHUB_OUTPUT"
       - if: steps.gate.outputs.tests_failed == 'true'
         uses: actions/checkout@v7
@@ -94,11 +104,14 @@ jobs:
           full: "true"
       - if: steps.gate.outputs.tests_failed == 'true'
         name: Configure git
+        id: git
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "before=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - if: steps.gate.outputs.tests_failed == 'true'
         name: Claude fixes the update
+        id: claude
         uses: anthropics/claude-code-action@v1
         env:
           GH_TOKEN: ${{ github.token }}
@@ -108,6 +121,15 @@ jobs:
           allowed_bots: "dependabot[bot]"
           # Claude's steps, commands and refusals go to the run's summary page.
           display_report: true
+          # As in fix-ci.yml: its run ends with its first answer, so nothing may go on in the background, and a check takes a while.
+          settings: |
+            {
+              "env": {
+                "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+                "BASH_DEFAULT_TIMEOUT_MS": "1800000",
+                "BASH_MAX_TIMEOUT_MS": "1800000"
+              }
+            }
           claude_args: |
             --max-turns 40
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(npm:*),Bash(npx:*),Bash(git:*),Bash(gh:*),Bash(cd:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(grep:*),Bash(find:*)${{ inputs.allowed-tools != '' && format(',{0}', inputs.allowed-tools) || '' }}"
@@ -117,39 +139,91 @@ jobs:
             You run in GitHub Actions on Dependabot PR #${{ github.event.workflow_run.pull_requests[0].number }}
             (branch `${{ github.event.workflow_run.head_branch }}`), whose check failed in run
             ${{ github.event.workflow_run.id }}. The branch is checked out. ${{ (steps.setup_app.outcome == 'failure' || steps.setup_project.outcome == 'failure') && 'Setting the project up failed, such as installing its packages, so that may be what broke: start there, and set it up yourself once it is fixed.' || 'The project tools and dependencies are set up.' }}
-            Follow `CLAUDE.md`.
+            Follow `CLAUDE.md`, but not on how work gets into `main`: this workflow does that.
+            Nobody answers you, and your run ends with your first answer: write it only once you have committed a fix or
+            know that there is none, never to wait for something.
 
             ## Steps
 
             1. Read the PR title and body (`gh pr view <PR>`) to see which packages changed.
             2. See what failed: `gh run view ${{ github.event.workflow_run.id }} --log-failed`. In
-               `${{ inputs.app-dir }}/`, run `${{ inputs.check-command }}` and find why it fails.
+               `${{ inputs.app-dir }}/`, run what failed and find why.
             3. Fix the code so it works with the new package versions. Keep the fix small.
                If the fix is not reasonable (large rewrite, unclear cause), go to step 6.
-            4. Run `${{ inputs.check-command }}` again until it passes.
-            5. Commit with a message that says what broke and how you fixed it, push to the
-               PR branch, then merge: `gh pr merge <PR> --squash --delete-branch`. Stop.
-            6. If you cannot make it pass: do not push. Comment on the PR with
-               `gh pr comment <PR>` explaining what fails and why, and stop.
+            4. Run what failed again until it passes.
+            5. Commit with a message that says what broke and how you fixed it, and stop. This workflow then runs
+               `${{ inputs.check-command }}` on your commit, pushes it, and merges the PR once that passes.
+            6. If you cannot make it pass: commit nothing. Answer with what fails and why, and what you tried: this
+               workflow puts your answer on the PR.
 
             ## Rules
 
             - Never skip, disable or delete tests, and never lower coverage thresholds.
             - Never downgrade the package to dodge the failure.
-            - Never force-push and never push to `main` directly.
-            - End every PR comment with: `_Generated by Claude Code_`
-      # A merge made with this run's token starts no workflow, so it is announced for the project's CI.
-      - if: steps.gate.outputs.tests_failed == 'true' && inputs.announce
-        name: Did Claude merge the PR?
-        id: merged
+            - Never push, merge or comment on the PR yourself.
+      # Even when Claude's run failed, such as out of turns: what it committed may be all it takes.
+      - if: ${{ !cancelled() && steps.git.outputs.before != '' }}
+        name: Does its fix pass?
+        id: test
+        working-directory: ${{ inputs.app-dir }}
+        env:
+          BEFORE: ${{ steps.git.outputs.before }}
+          CHECK_COMMAND: ${{ inputs.check-command }}
+        run: |
+          if [ "$(git rev-parse HEAD)" = "$BEFORE" ]; then echo "Claude committed no fix."; exit 0; fi
+          # What it changed without committing isn't merged, so it isn't tested either.
+          git reset --quiet --hard
+          echo "fixed=true" >> "$GITHUB_OUTPUT"
+          if bash -eo pipefail -c "$CHECK_COMMAND"; then echo "passed=true" >> "$GITHUB_OUTPUT"; fi
+      # GitHub takes a moment to see the push on the PR, so the merge is tried again.
+      - if: ${{ !cancelled() && steps.test.outputs.passed == 'true' }}
+        name: Push it and merge the PR
+        id: merge
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          ATTEMPTS: 5
         run: |
-          state=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
-          echo "The PR is $state."
-          if [ "$state" = MERGED ]; then echo "merged=true" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.merged.outputs.merged == 'true'
+          commit=$(git rev-parse HEAD)
+          git push --quiet origin "HEAD:refs/heads/$BRANCH" || exit 0
+          for (( attempt = 1; attempt <= ATTEMPTS; attempt++ )); do
+            if gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --match-head-commit "$commit" --squash --delete-branch; then echo "merged=true" >> "$GITHUB_OUTPUT"; break; fi
+            sleep "$attempt"
+          done
+      - if: ${{ !cancelled() && steps.git.outputs.before != '' && steps.merge.outputs.merged != 'true' }}
+        id: said
+        uses: michaltalaga/project-template/.github/actions/last-words@main
+        with:
+          file: ${{ steps.claude.outputs.execution_file }}
+      - if: ${{ !cancelled() && steps.git.outputs.before != '' && steps.merge.outputs.merged != 'true' }}
+        name: It isn't merged, so say why on the PR
+        id: tell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          BEFORE: ${{ steps.git.outputs.before }}
+          FIXED: ${{ steps.test.outputs.fixed }}
+          PASSED: ${{ steps.test.outputs.passed }}
+          SAID: ${{ steps.said.outputs.words }}
+          CHECK_COMMAND: ${{ inputs.check-command }}
+          THIS_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          tip=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
+          if [ "$tip" != "$BEFORE" ] && [ "$tip" != "$(git rev-parse HEAD)" ]; then
+            echo "$BRANCH has moved on: its newer commit has a check of its own."
+            exit 0
+          fi
+          why="Claude found no fix for this update"
+          [ "$FIXED" != true ] || why="Claude's fix of this update doesn't pass \`$CHECK_COMMAND\`"
+          [ "$PASSED" != true ] || why="Claude's fix of this update passes, but the PR couldn't be merged"
+          printf '%s, so a person needs to look: %s.\n\n%s\n\n_Generated by Claude Code_\n' "$why" "$THIS_RUN" "$SAID" \
+            | gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file -
+          echo "::error::$why."
+          exit 1
+      # A merge made with this run's token starts no workflow, so it is announced for the project's CI.
+      - if: ${{ !cancelled() && steps.merge.outputs.merged == 'true' && inputs.announce }}
         uses: michaltalaga/project-template/.github/actions/announce@main
         with:
           event: main-changed

@@ -1,0 +1,31 @@
+name: Claude's last words
+description: >-
+  Gives the end of a run of anthropics/claude-code-action as Markdown: what Claude said last, and which commands it was
+  refused. The action hides both in the log, so a fixer that ended without a fix tells them where its failure is told.
+inputs:
+  file:
+    description: The action's output execution_file; empty when Claude never started
+    default: ""
+outputs:
+  words:
+    description: The Markdown; empty when there is nothing to tell
+    value: ${{ steps.read.outputs.words }}
+runs:
+  using: composite
+  steps:
+    - name: Read them
+      id: read
+      shell: bash
+      env:
+        FILE: ${{ inputs.file }}
+      run: |
+        words=""
+        if [ -s "$FILE" ]; then
+          words=$(jq -r '[.[] | select(.type == "result")] | last // {} |
+            "Its last words:\n", ((.result // .subtype // "none") | split("\n")[] | "> " + .),
+            ([.permission_denials[]? | (.tool_input.command // .tool_name) | split("\n")[0]] | unique | if . == [] then empty else "\nWhat it was refused:\n", (.[] | "    " + .) end)' "$FILE") \
+            || words="What it said can't be read."
+        fi
+        # A mark of its own ends the text, as Claude may have said anything.
+        end="end-$RANDOM$RANDOM$RANDOM"
+        printf 'words<<%s\n%s\n%s\n' "$end" "$words" "$end" >> "$GITHUB_OUTPUT"

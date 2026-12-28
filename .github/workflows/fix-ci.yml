@@ -5,14 +5,14 @@
 # passes the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
 # It does the same for a branch on its way into main that into-main.yml announces
 # as failed (branch-failed): the fix goes to that branch and is announced
-# (branch-changed).
+# (branch-changed). dependabot-check.yml announces a branch of Dependabot's that failed in the same way.
 # Once the check that failed passes again, or the branch is in main, the run that
 # passed ends a fix still under way and closes the issue (.github/actions/close-issues).
 # A caller that still listens for its CI with workflow_run works too, and gets
 # its CI started by name, but its issues stay open.
 #
 # Security: this has secrets and a write token, so it only runs for a check of
-# the default branch, or of a branch to-main/<topic>, of the project's own repository, started by a push, by hand,
+# the default branch, or of a branch to-main/<topic> or Dependabot's, of the project's own repository, started by a push, by hand,
 # by an announcement or on a schedule: only people and workflows that may write
 # to the repository start those, send an announcement, or set a schedule, which
 # runs as the default branch has it. A pull request's run, or a fork's, never
@@ -67,6 +67,8 @@ env:
   BOT_ID: "41898282"
   BOT_NAME: claude[bot]
   BOT_EMAIL: 41898282+claude[bot]@users.noreply.github.com
+  # The branches on their way into main, a regular expression: a session's work, and Dependabot's updates.
+  ON_ITS_WAY: ^(to-main|dependabot)/[A-Za-z0-9._/-]+$
 
 jobs:
   fix:
@@ -105,6 +107,8 @@ jobs:
           `cd ${{ inputs.app-dir }} && npx playwright test <its spec> --update-snapshots=all`, look at it, and keep only the files that conflicted.
         - When only the job "Check it joined with main" failed, the branch works and `main` works, but not together:
           `git merge origin/main`, then make the two fit.
+        - A branch `dependabot/…` updates packages. Make the code work with their new versions, whose release notes the
+          commit message links to; never go back to an older version to dodge the failure.
         - Run only what failed, never the whole check (steps 3 and 5): the workflow checks everything again before
           anything reaches `main`.
         - In step 6, when the branch has moved on or is gone, someone took it over: push nothing and stop.
@@ -127,7 +131,7 @@ jobs:
           of_run() { jq -r "$1" <<< "$run"; }
           sha=$(of_run .head_sha); branch=$(of_run .head_branch); author=$(of_run .head_commit.author.email); check=$(of_run .workflow_id)
           if [ -n "$FAILED_BRANCH$FAILED_COMMIT" ]; then
-            [[ "$FAILED_BRANCH" =~ ^to-main/[A-Za-z0-9._/-]+$ && "$FAILED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The event names no branch on its way into main."; exit 1; }
+            [[ "$FAILED_BRANCH" =~ $ON_ITS_WAY && "$FAILED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The event names no branch on its way into main."; exit 1; }
             sha="$FAILED_COMMIT"; branch="$FAILED_BRANCH"; check="$check $FAILED_BRANCH"
             author=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq .commit.author.email)
           fi
@@ -147,7 +151,7 @@ jobs:
           HEAD_SHA: ${{ steps.run.outputs.sha }}
         run: |
           own=false; [ "$HEAD_AUTHOR" = "$BOT_EMAIL" ] && own=true
-          if [[ "$BRANCH" == to-main/* ]]; then
+          if [[ "$BRANCH" =~ $ON_ITS_WAY ]]; then
             tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null) || tip=""
             echo "branch: $BRANCH, failed at $HEAD_SHA, now at ${tip:-nothing}; the fixer's own commit: $own"
             fix=false; report=false
@@ -294,12 +298,12 @@ jobs:
           # A branch on its way into main is gone once it is merged.
           git fetch --quiet origin "$BRANCH" || { echo "$BRANCH is gone."; exit 0; }
           # Its own commits, not those of others that it only pulled in.
-          if ! git log --format=%ae "$BEFORE..HEAD" | grep -qxF "$BOT_EMAIL" || ! git merge-base --is-ancestor HEAD "origin/$BRANCH"; then
+          if ! grep -qxF "$BOT_EMAIL" <<< "$(git log --format=%ae "$BEFORE..HEAD")" || ! git merge-base --is-ancestor HEAD "origin/$BRANCH"; then
             echo "Claude pushed no fix."
             echo "none=true" >> "$GITHUB_OUTPUT"
           elif [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
             echo "announce=true" >> "$GITHUB_OUTPUT"
-            if [[ "$BRANCH" == to-main/* ]]; then printf 'branch=%s\ncommit=%s\n' "$BRANCH" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; fi
+            if [[ "$BRANCH" =~ $ON_ITS_WAY ]]; then printf 'branch=%s\ncommit=%s\n' "$BRANCH" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; fi
           else
             gh workflow run "$CI_WORKFLOW" --ref "$BRANCH" --repo "$GITHUB_REPOSITORY"
           fi
@@ -312,6 +316,11 @@ jobs:
       # Claude may end without a word all the same, such as out of turns or refused a command it needs. A branch would then
       # stay out of main with nobody told. Its last words and what it was refused say why.
       - if: ${{ !cancelled() && steps.pushed.outputs.none == 'true' }}
+        id: said
+        uses: michaltalaga/project-template/.github/actions/last-words@main
+        with:
+          file: ${{ steps.claude.outputs.execution_file }}
+      - if: ${{ !cancelled() && steps.pushed.outputs.none == 'true' }}
         name: Neither a fix nor an issue, so open one
         id: silent
         env:
@@ -320,7 +329,7 @@ jobs:
           SINCE: ${{ steps.git.outputs.since }}
           RUN_URL: ${{ steps.run.outputs.url }}
           CHECK: ${{ steps.run.outputs.check }}
-          SAID: ${{ steps.claude.outputs.execution_file }}
+          SAID: ${{ steps.said.outputs.words }}
           THIS_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mark="<!-- failing check: $CHECK -->"
@@ -332,13 +341,8 @@ jobs:
           fi
           {
             echo "CI failed on ${BEFORE:0:7}: $RUN_URL. Claude was to fix it and ended with neither a fix nor an issue: $THIS_RUN."
-            [[ "$BRANCH" != to-main/* ]] || echo "This work isn't in \`main\` yet: pushing its fix to the same branch gets it there."
-            if [ -s "$SAID" ]; then
-              jq -r '[.[] | select(.type == "result")] | last // {} |
-                "\nIts last words:\n", ((.result // .subtype // "none") | split("\n")[] | "> " + .),
-                ([.permission_denials[]? | (.tool_input.command // .tool_name) | split("\n")[0]] | unique | if . == [] then empty else "\nWhat it was refused:\n", (.[] | "    " + .) end)' "$SAID" \
-                || echo "What it said can't be read."
-            fi
+            [[ ! "$BRANCH" =~ $ON_ITS_WAY ]] || echo "This work isn't in \`main\` yet: pushing its fix to the same branch gets it there."
+            printf '\n%s\n' "$SAID"
             printf '\n_Generated by Claude Code_\n%s\n' "$mark"
           } | gh issue create --repo "$GITHUB_REPOSITORY" --title "CI fails on $BRANCH, and Claude ended without fixing it" --body-file -
 

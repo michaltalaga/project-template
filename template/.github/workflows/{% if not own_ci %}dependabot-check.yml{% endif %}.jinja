@@ -1,6 +1,12 @@
 # Dependabot PRs only: project-template's shared check, then a merge into main
 # when it passes, announced as main-changed so CI tests main. When it fails,
+{%- if test_before_main %}
+# its branch goes the way of any other work that failed before it was in main: it
+# is announced as branch-failed, Fix CI fixes it or opens an issue, and
+# into-main.yml tests the fix and merges it. Any other PR is skipped entirely.
+{%- else %}
 # fix-dependabot.yml hands the PR to Claude. Any other PR is skipped entirely.
+{%- endif %}
 name: Dependabot check
 
 on:
@@ -24,3 +30,6 @@ jobs:
     with:
       app-dir: {{ app_dir }}
       announce: true
+{%- if test_before_main %}
+      test-before-main: true
+{%- endif %}

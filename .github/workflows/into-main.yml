@@ -2,6 +2,8 @@
 # failure stays with the work that caused it. Whoever has work for main pushes it to a branch to-main/<topic>;
 # the branch goes once it is merged. The project's caller runs this for each push to such a branch and for the
 # announcement that a workflow pushed to one (branch-changed), as GitHub starts nothing for such a push by itself.
+# A branch of Dependabot's gets here by that announcement alone, once Fix CI has fixed it (dependabot-check.yml): as its
+# commits are in main then, GitHub counts its PR as merged.
 #
 # A branch that changes the same lines as main fails before anything is tested, as no test would get it in. Notes that
 # both sides wrote (docs/memory.md) are joined instead, as every piece of work adds one: .github/actions/join-notes.
@@ -53,7 +55,7 @@ jobs:
           NAME: ${{ github.event.client_payload.branch || github.ref_name }}
           COMMIT: ${{ github.event.client_payload.commit || github.sha }}
         run: |
-          [[ "$NAME" =~ ^to-main/[A-Za-z0-9._/-]+$ ]] || { echo "::error::Not a branch on its way into main: name it to-main/<topic>, of letters, digits, dots, dashes and underscores."; exit 1; }
+          [[ "$NAME" =~ ^(to-main|dependabot)/[A-Za-z0-9._/-]+$ ]] || { echo "::error::Not a branch on its way into main: name it to-main/<topic>, of letters, digits, dots, dashes and underscores."; exit 1; }
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The event names no commit."; exit 1; }
           printf 'name=%s\ncommit=%s\n' "$NAME" "$COMMIT" >> "$GITHUB_OUTPUT"
 

@@ -1,6 +1,6 @@
 # Each time the project's own CI (the workflow named CI) ends on a Dependabot PR, through project-template's shared
 # workflow, which also holds the security checks: the PR merges into main once CI passed on it, and goes to Claude,
-# who fixes it and merges it, when CI failed. The merge is announced (main-changed), so CI checks main. Needs the
+# whose fix is tested and merged, when CI failed. The merge is announced (main-changed), so CI checks main. Needs the
 # Actions secret CLAUDE_CODE_OAUTH_TOKEN.
 name: Dependabot
 

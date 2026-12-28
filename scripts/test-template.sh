@@ -5,10 +5,11 @@
 # tests and `npm run check` pass, its cloud environment setup runs every piece in order and goes on after
 # a failure, its pre-commit hook formats staged files, and copying the template again leaves the
 # app's package.json alone. A third time only what differs when work is tested before it is in main: its workflows
-# are valid, Claude's own pushes to main are refused, and one to a branch on its way there isn't. With its own CI,
+# are valid, Claude's own pushes to main are refused, and one to a branch on its way there isn't, and a failing Dependabot PR goes to its CI fixer, not to one of its own. With its own CI,
 # also: it gets the CI fixer and Dependabot's caller, with its answers. With the defaults, also: a newer commit cancels the CI run of an older one; lint tells node:test calls from forgotten awaits,
 # and neither the project nor the template holds a JavaScript file. Then: the CI fixer announces only fixes of its own that
 # it pushed, starts on a branch only while that stands at the commit that failed, and opens an issue when Claude left neither a fix nor an issue; its issues are closed once the check they tell of passes;
+# the Dependabot fixer starts only while the branch stands at the commit that failed, merges only a fix that passes, and otherwise says why on the PR;
 # a branch that passed is merged into main, forward or beside newer work, and deleted, but not when it has moved on or conflicts with main;
 # one that conflicts already isn't even tested, unless only in the notes that both sides added, which are joined; the check runs nothing for a branch that changes only Markdown outside the app; an announcement carries the commit's title; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
@@ -91,6 +92,8 @@ if [ "$own_ci" = true ]; then
   [ "$(caller_inputs "$PROJECT/.github/workflows/dependabot.yml")" = "$expected" ] || { echo "dependabot.yml's inputs: $(caller_inputs "$PROJECT/.github/workflows/dependabot.yml")"; exit 1; }
 elif [ -e "$PROJECT/.github/workflows/dependabot.yml" ]; then
   echo "A project without its own CI got .github/workflows/dependabot.yml"; exit 1
+elif [ "$(caller_inputs "$PROJECT/.github/workflows/dependabot-check.yml")" != "{\"announce\":true,\"app-dir\":\"$app_dir\"}" ]; then
+  echo "dependabot-check.yml's inputs: $(caller_inputs "$PROJECT/.github/workflows/dependabot-check.yml")"; exit 1
 fi
 
 step "A newer commit cancels the CI run of an older one, and nothing goes on in a cancelled run"
@@ -166,6 +169,9 @@ uvx copier copy --quiet --defaults --vcs-ref HEAD --data project_name="Template 
 grep -qF 'types: [main-failed, branch-failed]' "$PROJECT/.github/workflows/fix-ci.yml" || { echo "fix-ci.yml doesn't listen for failures of main and of branches alone"; exit 1; }
 # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
 [ "$(job_part "$PROJECT/.github/workflows/into-main.yml" clean-up concurrency)" = '{"cancel-in-progress":true,"group":"fix-ci-${{ matrix.branch }}"}' ] || { echo "The clean-up's concurrency: $(job_part "$PROJECT/.github/workflows/into-main.yml" clean-up concurrency)"; exit 1; }
+step "There a failing Dependabot PR is handed to Fix CI, not to a fixer of its own"
+[ ! -e "$PROJECT/.github/workflows/fix-dependabot.yml" ] || { echo "It got fix-dependabot.yml"; exit 1; }
+[ "$(caller_inputs "$PROJECT/.github/workflows/dependabot-check.yml")" = '{"announce":true,"app-dir":"app","test-before-main":true}' ] || { echo "dependabot-check.yml's inputs: $(caller_inputs "$PROJECT/.github/workflows/dependabot-check.yml")"; exit 1; }
 lint_workflows
 
 step "Claude's own push to main is refused; one to a branch on its way there, a person's and a workflow's aren't"
@@ -225,6 +231,8 @@ if env["BOT_EMAIL"] != "%s+%s@users.noreply.github.com" % (env["BOT_ID"], env["B
 step "The CI fixer announces a fix only when it pushed a commit of its own"
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["fix"]["steps"] if step.get("id") == "pushed"))' "$FIXER" > "$FIX/pushed.sh"
 BOT=$(workflow_part "$FIXER" env | jq -r .BOT_EMAIL)
+ON_ITS_WAY=$(workflow_part "$FIXER" env | jq -r .ON_ITS_WAY)
+export ON_ITS_WAY
 commit_as() { git -C "$1" -c user.name=test -c user.email="$2" commit --quiet --allow-empty -m "By $2"; }
 git init --quiet --bare --initial-branch main "$FIX/origin.git"
 git clone --quiet "$FIX/origin.git" "$FIX/person" 2> /dev/null
@@ -279,13 +287,14 @@ case "$2" in
 esac
 SH
 chmod +x "$FIX/gate-bin/gh"
-# gate <tip> <author> [job]: what the step decides about a failure of that job at commit aaa.
+# gate <tip> <author> [job] [branch]: what the step decides about a failure of that job at commit aaa.
 gate() {
   : > "$FIX/output"
-  PATH="$FIX/gate-bin:$PATH" TIP="$1" HEAD_AUTHOR="$2" FAILED="${3:-Into main / check / Tests}" RUN_ID=7 HEAD_SHA=aaa BRANCH=to-main/topic BOT_EMAIL="$BOT" GITHUB_REPOSITORY=owner/name GITHUB_OUTPUT="$FIX/output" bash -e "$FIX/gate.sh" > /dev/null
+  PATH="$FIX/gate-bin:$PATH" TIP="$1" HEAD_AUTHOR="$2" FAILED="${3:-Into main / check / Tests}" RUN_ID=7 HEAD_SHA=aaa BRANCH="${4:-to-main/topic}" BOT_EMAIL="$BOT" GITHUB_REPOSITORY=owner/name GITHUB_OUTPUT="$FIX/output" bash -e "$FIX/gate.sh" > /dev/null
   tr '\n' ' ' < "$FIX/output"
 }
 [ "$(gate aaa person@example.com)" = "fix=true report=false " ] || { echo "A failed branch: $(gate aaa person@example.com)"; exit 1; }
+[ "$(gate aaa dependabot@example.com "dependabot / check / Tests" dependabot/npm/app/x-2.0.0)" = "fix=true report=false " ] || { echo "A failed update: $(gate aaa dependabot@example.com "dependabot / check / Tests" dependabot/npm/app/x-2.0.0)"; exit 1; }
 [ "$(gate aaa "$BOT")" = "fix=false report=true " ] || { echo "A failed fix of its own: $(gate aaa "$BOT")"; exit 1; }
 for job in "Look for conflicts with main" "Merge into main"; do
   [ "$(gate aaa "$BOT" "Into main / $job")" = "fix=true report=false " ] || { echo "Its own fix, which a newer main conflicts with: $(gate aaa "$BOT" "Into main / $job")"; exit 1; }
@@ -308,11 +317,18 @@ chmod +x "$FIX/silent-bin/gh"
 git -C "$FIX/person" push --quiet origin HEAD:to-main/silent
 git clone --quiet --branch to-main/silent "$FIX/origin.git" "$FIX/silent"
 before=$(git -C "$FIX/silent" rev-parse HEAD)
+# last_words [what Claude said, a file]: the Markdown that the shared action makes of it.
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][0]["run"])' "$ROOT/.github/actions/last-words/action.yml" > "$FIX/words.sh"
+last_words() {
+  : > "$FIX/output"
+  FILE="${1:-}" GITHUB_OUTPUT="$FIX/output" bash -eo pipefail "$FIX/words.sh"
+  sed '1d;$d' "$FIX/output"
+}
 echo '[{"type":"system"},{"type":"result","result":"I wait for the tests.\nThey run.","permission_denials":[{"tool_name":"Bash","tool_input":{"command":"sleep 60\necho done"}},{"tool_name":"WebFetch","tool_input":{}}]}]' > "$FIX/said.json"
 # told_of <issues> [what Claude said, a file]: the issue opened, if any.
 told_of() {
   : > "$FIX/opened"
-  (cd "$FIX/silent" && PATH="$FIX/silent-bin:$PATH" ISSUES="$1" SAID="${2:-}" OPENED="$FIX/opened" BRANCH=to-main/silent BEFORE="$before" SINCE=2026-01-01T00:00:00Z RUN_URL=https://example.com/7 CHECK="11 to-main/silent" THIS_RUN=https://example.com/8 GITHUB_REPOSITORY=owner/name bash -eo pipefail "$FIX/silent.sh" > /dev/null)
+  (cd "$FIX/silent" && PATH="$FIX/silent-bin:$PATH" ISSUES="$1" SAID="$(last_words "${2:-}")" OPENED="$FIX/opened" BRANCH=to-main/silent BEFORE="$before" SINCE=2026-01-01T00:00:00Z RUN_URL=https://example.com/7 CHECK="11 to-main/silent" THIS_RUN=https://example.com/8 GITHUB_REPOSITORY=owner/name bash -eo pipefail "$FIX/silent.sh" > /dev/null)
   cat "$FIX/opened"
 }
 issue=$(told_of '[{"number":1,"body":"<!-- failing check: 11 -->"}]' "$FIX/said.json")
@@ -331,12 +347,12 @@ CLOSER="$ROOT/.github/actions/close-issues/action.yml"
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][0]["run"])' "$CLOSER" > "$FIX/close.sh"
 mkdir -p "$FIX/bin"
 # A stand-in for gh: run 7 is of workflow 11, ci.yml is workflow 20 and into-main.yml 11. Issues 1 and 4 tell of workflow 11, issue 6 of a
-# branch that it checked, and issue 7 of ci.yml. It writes down each issue closed.
+# branch that it checked, issue 7 of ci.yml, and issue 8 of that branch, which workflow 30 checked. It writes down each issue closed.
 cat > "$FIX/bin/gh" <<'SH'
 #!/usr/bin/env bash
 case "$1 $2" in
   "api "*/actions/runs/7) if [ "$3" = --jq ]; then echo 11; else echo '{"workflow_id":11,"name":"CI","head_sha":"0123456789","html_url":"https://example.com/7"}'; fi ;;
-  "api "*/issues\?*) echo '[{"number":1,"body":"Why.\n<!-- failing check: 11 -->"},{"number":2,"body":"Another check.\n<!-- failing check: 112 -->"},{"number":3,"body":null},{"number":4,"body":"<!-- failing check: 11 -->\n"},{"number":5,"body":"<!-- failing check: 11 -->","pull_request":{}},{"number":6,"body":"<!-- failing check: 11 to-main/topic -->"},{"number":7,"body":"<!-- failing check: 20 -->"}]' ;;
+  "api "*/issues\?*) echo '[{"number":1,"body":"Why.\n<!-- failing check: 11 -->"},{"number":2,"body":"Another check.\n<!-- failing check: 112 -->"},{"number":3,"body":null},{"number":4,"body":"<!-- failing check: 11 -->\n"},{"number":5,"body":"<!-- failing check: 11 -->","pull_request":{}},{"number":6,"body":"<!-- failing check: 11 to-main/topic -->"},{"number":7,"body":"<!-- failing check: 20 -->"},{"number":8,"body":"<!-- failing check: 30 to-main/topic -->"},{"number":9,"body":"<!-- failing check: 11 to-main/topic-2 -->"}]' ;;
   "api "*/actions/workflows/ci.yml) echo 20 ;;
   "api "*/actions/workflows/into-main.yml | "api "*/actions/workflows/11) echo 11 ;;
   "issue close") echo "$3" >> "$CLOSED" ;;
@@ -351,7 +367,7 @@ closed() {
   tr '\n' ' ' < "$FIX/closed"
 }
 [ "$(closed 11 main)" = "1 4 " ] || { echo "It closed: $(closed 11 main)"; exit 1; }
-[ "$(closed into-main.yml to-main/topic)" = "6 " ] || { echo "A merged branch closed: $(closed into-main.yml to-main/topic)"; exit 1; }
+[ "$(closed into-main.yml to-main/topic)" = "6 8 " ] || { echo "A merged branch closed: $(closed into-main.yml to-main/topic)"; exit 1; }
 [ "$(closed ci.yml main)" = "7 " ] || { echo "A branch that is main now closed: $(closed ci.yml main)"; exit 1; }
 [ "$(grep -c '<!-- failing check: ' "$FIXER")$(grep -c '<!-- failing check: ' "$CLOSER")" = 31 ] || { echo "The mark is not in all four places: the three kinds of issue, and where they are closed"; exit 1; }
 
@@ -366,9 +382,89 @@ passed_check() {
 [ "$(passed_check 7 main-passed) $(passed_check 7 branch-merged to-main/topic) $(passed_check 7 main-passed to-main/topic)" = "11 11 ci.yml" ] || { echo "It found: $(passed_check 7 main-passed) $(passed_check 7 branch-merged to-main/topic) $(passed_check 7 main-passed to-main/topic)"; exit 1; }
 [ -z "$(passed_check "" main-passed)" ] || { echo "It found a check when the event named no run"; exit 1; }
 
+VARIANT=fix-dependabot
+UPDATE_FIXER="$ROOT/.github/workflows/fix-dependabot.yml"
+DEPENDABOT="$WORK_ALL/fix-dependabot"
+mkdir -p "$DEPENDABOT/bin"
+for id in gate test merge tell; do
+  uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["fix"]["steps"] if step.get("id") == sys.argv[2]))' "$UPDATE_FIXER" "$id" | sed 's#${{ github.repository }}#owner/name#; s#${{ github.event.workflow_run.id }}#7#' > "$DEPENDABOT/$id.sh"
+done
+# A stand-in for gh: the tests of run 7 failed, the branch stands at TIP, the PR takes a merge at the second try, unless REFUSES says never,
+# and what is merged or said on the PR is written down.
+cat > "$DEPENDABOT/bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "api "*/actions/runs/7/jobs*) echo '{"jobs":[{"name":"dependabot / check / Tests","conclusion":"failure"}]}' ;;
+  "api "*/git/ref/heads/*) [ -n "$TIP" ] || { echo '{"message":"Not Found"}'; exit 1; }; echo "$TIP" ;;
+  "pr merge") [ -z "$REFUSES" ] && [ -e "$DONE/tried" ] || { touch "$DONE/tried"; exit 1; }; echo "$*" > "$DONE/merged" ;;
+  "pr comment") cat > "$DONE/comment" ;;
+  *) echo "Unexpected: gh $*" >&2; exit 1 ;;
+esac
+SH
+chmod +x "$DEPENDABOT/bin/gh"
+
+step "The Dependabot fixer starts only while the branch stands at the commit that failed"
+# starts <tip>: whether it has Claude fix the failure at commit aaa.
+starts() {
+  : > "$DEPENDABOT/output"
+  PATH="$DEPENDABOT/bin:$PATH" TIP="$1" TESTS_JOB=Tests BRANCH=dependabot/x HEAD_SHA=aaa GITHUB_OUTPUT="$DEPENDABOT/output" bash -e "$DEPENDABOT/gate.sh" > /dev/null
+  sed -n 's/^tests_failed=//p' "$DEPENDABOT/output"
+}
+[ "$(starts aaa) $(starts bbb) $(starts "")" = "true false false" ] || { echo "It starts: $(starts aaa) $(starts bbb) $(starts "")"; exit 1; }
+
+step "It merges a fix that passes; otherwise it says why on the PR and fails, unless Dependabot has moved the branch on"
+# update_run <what Claude does, a command> <check command> [what happens meanwhile, a command]: runs the steps after Claude in a fresh
+# clone, and prints what comes of the PR: "merged", "told" or "left alone".
+update_run() {
+  rm -rf "$DEPENDABOT/done" "$DEPENDABOT/origin.git" "$DEPENDABOT/work"
+  mkdir "$DEPENDABOT/done"
+  git init --quiet --bare --initial-branch main "$DEPENDABOT/origin.git"
+  git -C "$FIX/person" push --quiet "$DEPENDABOT/origin.git" HEAD:refs/heads/dependabot/x
+  git clone --quiet --branch dependabot/x "$DEPENDABOT/origin.git" "$DEPENDABOT/work"
+  (
+    cd "$DEPENDABOT/work"
+    export PATH="$DEPENDABOT/bin:$PATH" DONE="$DEPENDABOT/done" REFUSES="${REFUSES:-}" PR=5 BRANCH=dependabot/x ATTEMPTS=2 GITHUB_REPOSITORY=owner/name GITHUB_OUTPUT="$DEPENDABOT/output" THIS_RUN=https://example.com/8
+    export CHECK_COMMAND="$2" SAID="> Too large a rewrite." BEFORE
+    export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL="$BOT" GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL="$BOT"
+    BEFORE=$(git rev-parse HEAD)
+    : > "$GITHUB_OUTPUT"
+    eval "$1"
+    bash -e "$DEPENDABOT/test.sh"
+    eval "${3:-}"
+    if grep -qx passed=true "$GITHUB_OUTPUT"; then bash -e "$DEPENDABOT/merge.sh"; fi
+    if grep -qx merged=true "$GITHUB_OUTPUT"; then echo merged > "$DONE/end"; exit 0; fi
+    FIXED=$(sed -n 's/^fixed=//p' "$GITHUB_OUTPUT") PASSED=$(sed -n 's/^passed=//p' "$GITHUB_OUTPUT")
+    if FIXED=$FIXED PASSED=$PASSED bash -e "$DEPENDABOT/tell.sh"; then echo "left alone" > "$DONE/end"; else echo told > "$DONE/end"; fi
+  ) > "$DEPENDABOT/log" 2>&1
+  cat "$DEPENDABOT/done/end"
+}
+FIXES='echo fixed > fix.txt; git add fix.txt; git commit --quiet -m Fix'
+MOVES_ON='git push --quiet --force origin "$(git commit-tree "HEAD^{tree}" -m Newer):refs/heads/dependabot/x"'
+[ "$(update_run "$FIXES" "grep -q fixed fix.txt")" = merged ] || { echo "A fix that passes:"; cat "$DEPENDABOT/log"; exit 1; }
+grep -q -- "--match-head-commit $(git --git-dir "$DEPENDABOT/origin.git" rev-parse dependabot/x) " "$DEPENDABOT/done/merged" || { echo "It merged another commit than the one it tested: $(cat "$DEPENDABOT/done/merged")"; exit 1; }
+[ "$(update_run "$FIXES; echo later > fix.txt" "grep -q later fix.txt")" = told ] || { echo "It took what Claude didn't commit for a part of the fix"; exit 1; }
+[ "$(update_run "$FIXES" false)" = told ] || { echo "A fix that fails:"; cat "$DEPENDABOT/log"; exit 1; }
+[ "$(git --git-dir "$DEPENDABOT/origin.git" rev-list --count dependabot/x)" = "$(git -C "$FIX/person" rev-list --count HEAD)" ] || { echo "It pushed a fix that fails"; exit 1; }
+[ "$(update_run : true)" = told ] || { echo "No fix:"; cat "$DEPENDABOT/log"; exit 1; }
+for part in 'https://example.com/8' '> Too large a rewrite.'; do grep -qF -- "$part" "$DEPENDABOT/done/comment" || { echo "The comment lacks \"$part\": $(cat "$DEPENDABOT/done/comment")"; exit 1; }; done
+[ "$(REFUSES=yes update_run "$FIXES" true)" = told ] || { echo "A PR that can't be merged:"; cat "$DEPENDABOT/log"; exit 1; }
+[ "$(update_run "$FIXES" true "$MOVES_ON") $(update_run : true "$MOVES_ON")" = "left alone left alone" ] || { echo "A branch that Dependabot moved on:"; cat "$DEPENDABOT/log"; exit 1; }
+
 VARIANT=into-main
 MERGE="$WORK_ALL/into-main"
 mkdir -p "$MERGE/bin"
+
+step "Only a branch to-main/<topic> or one of Dependabot's goes into main this way, and Fix CI takes the same ones"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["jobs"]["branch"]["steps"][0]["run"])' "$ROOT/.github/workflows/into-main.yml" > "$MERGE/branch.sh"
+# takes <branch>: whether the workflow goes on with that branch, and whether Fix CI takes it for one on its way into main.
+takes() {
+  local into=no fixer=no
+  if NAME="$1" COMMIT=$(printf 'a%.0s' {1..40}) GITHUB_OUTPUT=/dev/null bash -e "$MERGE/branch.sh" > /dev/null; then into=yes; fi
+  if [[ "$1" =~ $ON_ITS_WAY ]]; then fixer=yes; fi
+  echo "$into $fixer"
+}
+for branch in to-main/topic dependabot/npm_and_yarn/app/x/y-2.2.0; do [ "$(takes "$branch")" = "yes yes" ] || { echo "$branch: $(takes "$branch")"; exit 1; }; done
+for branch in main live topic to-main/ "to-main/a b" x/dependabot/y; do [ "$(takes "$branch")" = "no no" ] || { echo "$branch: $(takes "$branch")"; exit 1; }; done
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["merge"]["steps"] if step.get("id") == "merge"))' "$ROOT/.github/workflows/into-main.yml" > "$MERGE/merge.sh"
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["parts"]["steps"] if step.get("id") == "list"))' "$ROOT/.github/workflows/check.yml" > "$MERGE/parts.sh"
 # A stand-in for gh over a real repository, $MERGE/origin.git, that does what GitHub does for the few calls the step makes.
