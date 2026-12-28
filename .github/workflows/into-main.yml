@@ -12,7 +12,7 @@
 # is type-checked first, and tested by the app's script `test:joined`, if it has one: its quick tests, which find most
 # of what two changes break only together. Then CI tests all of it on main (main-changed). Where it didn't, the very commit that passed is main now, so it isn't
 # tested twice (main-passed). A branch that fails, or that main has moved on too far for a merge, is announced
-# (branch-failed), for Fix CI.
+# (branch-failed), for Fix CI. The issues about a branch whose work got into main inside another one are closed with that one's.
 #
 # A change of only Markdown outside the app can't break it, so it is merged at once, untested.
 #
@@ -31,7 +31,8 @@ on:
       passed:
         description: >-
           What works now, as a JSON list, for the caller to clean up after its failures: the branch, once it is in main,
-          and "main", where main is the very commit that passed. Empty when nothing was merged.
+          "main", where main is the very commit that passed, and other branches that main turned out to hold.
+          Empty when nothing was merged.
         value: ${{ jobs.merge.outputs.passed }}
       commit:
         description: The commit of main that holds the branch
@@ -157,7 +158,7 @@ jobs:
     permissions:
       contents: write
     outputs:
-      passed: ${{ steps.merge.outputs.passed }}
+      passed: ${{ steps.others.outputs.passed || steps.merge.outputs.passed }}
       commit: ${{ steps.merge.outputs.commit }}
     steps:
       # As in the job that looks for conflicts. Nothing of the project's runs here.
@@ -167,6 +168,7 @@ jobs:
           fetch-depth: 0
           sparse-checkout: .github
       - uses: michaltalaga/project-template/.github/actions/join-notes@main
+      - uses: michaltalaga/project-template/.github/actions/patient-gh@main
       - name: Merge the branch and delete it
         id: merge
         env:
@@ -216,6 +218,25 @@ jobs:
           echo "$BRANCH is in main, at $merged." | tee -a "$GITHUB_STEP_SUMMARY"
           passed=$(jq -cn --arg branch "$BRANCH" --arg event "$event" '[$branch] + if $event == "main-passed" then ["main"] else [] end')
           printf 'commit=%s\nevent=%s\npassed=%s\n' "$merged" "$event" "$passed" >> "$GITHUB_OUTPUT"
+      # A branch's work may get into main inside another that had merged it. Its own run then never merges it, so the issues about
+      # it would stay open for good. The branch itself stays: no workflow deletes one it didn't merge.
+      - name: Find the other branches that main holds already
+        id: others
+        if: steps.merge.outputs.commit != ''
+        continue-on-error: true
+        env:
+          PASSED: ${{ steps.merge.outputs.passed }}
+        run: |
+          git fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*'
+          holds=$(git rev-parse 'origin/main^{tree}')
+          passed="$PASSED"
+          while read -r tip branch; do
+            # It has nothing left to bring when merging it would leave main as it is.
+            [ "$(git merge-tree --write-tree --no-messages origin/main "$tip")" = "$holds" ] || continue
+            echo "$branch is in main too, inside other work." | tee -a "$GITHUB_STEP_SUMMARY"
+            passed=$(jq -c --arg branch "$branch" '. + [$branch]' <<< "$passed")
+          done < <(git for-each-ref --format='%(objectname) %(refname:lstrip=3)' refs/remotes/origin/to-main refs/remotes/origin/dependabot)
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
       - if: steps.merge.outputs.commit != ''
         uses: michaltalaga/project-template/.github/actions/announce@main
         with:

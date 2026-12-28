@@ -8,10 +8,10 @@
 # are valid, Claude's own pushes to main are refused, and one to a branch on its way there isn't, and a failing Dependabot PR goes to its CI fixer, not to one of its own. With its own CI,
 # also: it gets the CI fixer and Dependabot's caller, with its answers. With the defaults, also: a newer commit cancels the CI run of an older one; lint tells node:test calls from forgotten awaits,
 # and neither the project nor the template holds a JavaScript file. Then: the CI fixer announces only fixes of its own that
-# it pushed, starts on a branch only while that stands at the commit that failed, and opens an issue when Claude left neither a fix nor an issue; its issues are closed once the check they tell of passes;
+# it pushed, starts on a branch only while that stands at the commit that failed, and opens an issue when Claude left neither a fix nor an issue, nor started the run again; its issues are closed once the check they tell of passes;
 # the Dependabot fixer starts only while the branch stands at the commit that failed, merges only a fix that passes, and otherwise says why on the PR;
-# a branch that passed is merged into main, forward or beside newer work, and deleted, but not when it has moved on or conflicts with main;
-# one that conflicts already isn't even tested, unless only in the notes that both sides added, which are joined; the check runs nothing for a branch that changes only Markdown outside the app; an announcement carries the commit's title; and in a project made from two
+# a branch that passed is merged into main, forward or beside newer work, and deleted, but not when it has moved on or conflicts with main; the issues about any other branch that main holds by then are closed too;
+# one that conflicts already isn't even tested, unless only in the notes that both sides added, which are joined; the check runs nothing for a branch that changes only Markdown outside the app; gh asks again while GitHub can't be reached; an announcement carries the commit's title; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
 # its own, refuses a working tree with changes, and stops at a conflict.
 # Needs node, npm, git, uv, jq and shellcheck.
@@ -304,11 +304,12 @@ done
 step "The CI fixer opens an issue when Claude left neither a fix nor an issue, saying why it ended"
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["fix"]["steps"] if step.get("id") == "silent"))' "$FIXER" > "$FIX/silent.sh"
 mkdir -p "$FIX/silent-bin"
-# A stand-in for gh: the issues changed since Claude started are in ISSUES, and an issue it opens is written down.
+# A stand-in for gh: the issues changed since Claude started are in ISSUES, run 7 is at its try NOW, and an issue it opens is written down.
 cat > "$FIX/silent-bin/gh" <<'SH'
 #!/usr/bin/env bash
 case "$1 $2" in
   "api "*/issues\?*since=2026-01-01T00:00:00Z*) echo "$ISSUES" ;;
+  "api "*/actions/runs/7) echo "$NOW" ;;
   "issue create") cat > "$OPENED" ;;
   *) echo "Unexpected: gh $*" >&2; exit 1 ;;
 esac
@@ -325,10 +326,10 @@ last_words() {
   sed '1d;$d' "$FIX/output"
 }
 echo '[{"type":"system"},{"type":"result","result":"I wait for the tests.\nThey run.","permission_denials":[{"tool_name":"Bash","tool_input":{"command":"sleep 60\necho done"}},{"tool_name":"WebFetch","tool_input":{}}]}]' > "$FIX/said.json"
-# told_of <issues> [what Claude said, a file]: the issue opened, if any.
+# told_of <issues> [what Claude said, a file] [the try that failed] [the try the run is at now]: the issue opened, if any.
 told_of() {
   : > "$FIX/opened"
-  (cd "$FIX/silent" && PATH="$FIX/silent-bin:$PATH" ISSUES="$1" SAID="$(last_words "${2:-}")" OPENED="$FIX/opened" BRANCH=to-main/silent BEFORE="$before" SINCE=2026-01-01T00:00:00Z RUN_URL=https://example.com/7 CHECK="11 to-main/silent" THIS_RUN=https://example.com/8 GITHUB_REPOSITORY=owner/name bash -eo pipefail "$FIX/silent.sh" > /dev/null)
+  (cd "$FIX/silent" && PATH="$FIX/silent-bin:$PATH" ISSUES="$1" SAID="$(last_words "${2:-}")" ATTEMPT="${3:-1}" NOW="${4:-${3:-1}}" RUN_ID=7 OPENED="$FIX/opened" BRANCH=to-main/silent BEFORE="$before" SINCE=2026-01-01T00:00:00Z RUN_URL=https://example.com/7 CHECK="11 to-main/silent" THIS_RUN=https://example.com/8 GITHUB_REPOSITORY=owner/name bash -eo pipefail "$FIX/silent.sh" > /dev/null)
   cat "$FIX/opened"
 }
 issue=$(told_of '[{"number":1,"body":"<!-- failing check: 11 -->"}]' "$FIX/said.json")
@@ -337,6 +338,8 @@ for part in 'https://example.com/8' '> I wait for the tests.' '> They run.' '   
 done
 [ -n "$(told_of '[]')" ] || { echo "It opened no issue when Claude said nothing at all"; exit 1; }
 [ -z "$(told_of '[{"number":1,"body":"Why.\n<!-- failing check: 11 to-main/silent -->"}]')" ] || { echo "It opened a second issue about what Claude had told of"; exit 1; }
+[ -z "$(told_of '[]' "" 1 2)" ] || { echo "It opened an issue about a run that Claude had started again"; exit 1; }
+[ -n "$(told_of '[]' "" 2 3)" ] || { echo "It opened no issue about a run that failed again after it was started again"; exit 1; }
 commit_as "$FIX/person" person@example.com
 git -C "$FIX/person" push --quiet origin HEAD:to-main/silent
 git -C "$FIX/silent" fetch --quiet
@@ -344,7 +347,7 @@ git -C "$FIX/silent" fetch --quiet
 
 step "A check that passes closes the CI fixer's issues about it, and no others"
 CLOSER="$ROOT/.github/actions/close-issues/action.yml"
-uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][0]["run"])' "$CLOSER" > "$FIX/close.sh"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][-1]["run"])' "$CLOSER" > "$FIX/close.sh"
 mkdir -p "$FIX/bin"
 # A stand-in for gh: run 7 is of workflow 11, ci.yml is workflow 20 and into-main.yml 11. Issues 1 and 4 tell of workflow 11, issue 6 of a
 # branch that it checked, issue 7 of ci.yml, and issue 8 of that branch, which workflow 30 checked. It writes down each issue closed.
@@ -466,6 +469,7 @@ takes() {
 for branch in to-main/topic dependabot/npm_and_yarn/app/x/y-2.2.0; do [ "$(takes "$branch")" = "yes yes" ] || { echo "$branch: $(takes "$branch")"; exit 1; }; done
 for branch in main live topic to-main/ "to-main/a b" x/dependabot/y; do [ "$(takes "$branch")" = "no no" ] || { echo "$branch: $(takes "$branch")"; exit 1; }; done
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["merge"]["steps"] if step.get("id") == "merge"))' "$ROOT/.github/workflows/into-main.yml" > "$MERGE/merge.sh"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["merge"]["steps"] if step.get("id") == "others"))' "$ROOT/.github/workflows/into-main.yml" > "$MERGE/others.sh"
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["parts"]["steps"] if step.get("id") == "list"))' "$ROOT/.github/workflows/check.yml" > "$MERGE/parts.sh"
 # A stand-in for gh over a real repository, $MERGE/origin.git, that does what GitHub does for the few calls the step makes.
 cat > "$MERGE/bin/gh" <<'SH'
@@ -634,6 +638,25 @@ expect "$(into_main)" "left alone" "Its end"
 expect "$(in_origin rev-parse main)" "$BASE" "main"
 has_branch || { echo "The branch is gone"; exit 1; }
 
+step "Other branches that main holds by then work too, and no others, and all of them stay"
+# branches: those on their way into main.
+branches() { in_origin for-each-ref --format='%(refname:lstrip=2)' refs/heads/to-main refs/heads/dependabot | tr '\n' ' '; }
+start
+# One that the work above had merged, the same one after a merge of main that its fixer made, one whose change came by another way,
+# one with something left to bring, and one that conflicts.
+work switch --quiet --detach "$BASE"
+work merge --quiet --no-ff -m "Merge main" "$WORK_COMMIT"
+work push --quiet origin "$WORK_COMMIT:refs/heads/to-main/inside" "HEAD:refs/heads/to-main/inside-and-merged" "$(commit_file "$BASE" mine.txt one):refs/heads/dependabot/npm/same" \
+  "$BESIDE:refs/heads/to-main/more" "$CONFLICT:refs/heads/to-main/conflict"
+expect "$(into_main)" main-passed "Its event"
+merged=$(passed)
+: > "$MERGE/output"
+(cd "$MERGE/merging" && PASSED="$merged" GITHUB_OUTPUT="$MERGE/output" GITHUB_STEP_SUMMARY=/dev/null bash -e "$MERGE/others.sh") > "$MERGE/log" 2>&1 || { cat "$MERGE/log"; exit 1; }
+expect "$(branches)" "dependabot/npm/same to-main/conflict to-main/inside to-main/inside-and-merged to-main/more " "The branches left"
+expect "$(passed)" '["to-main/topic","main","dependabot/npm/same","to-main/inside","to-main/inside-and-merged"]' "What works now"
+expect "$(in_origin rev-parse main)" "$WORK_COMMIT" "main"
+for branch in $(branches); do in_origin update-ref -d "refs/heads/$branch"; done
+
 step "Notes are joined, one by one"
 node --test "$ROOT"/.github/actions/join-notes/*.test.ts > "$MERGE/log" || { cat "$MERGE/log"; exit 1; }
 
@@ -669,7 +692,7 @@ mkdir -p "$MERGE/parts-bin"
 cat > "$MERGE/parts-bin/gh" <<'SH'
 #!/usr/bin/env bash
 case "$2" in
-  */contents/*) echo '{"scripts":{"check":"x","ci:one":"x","ci:two":"x"}}' ;;
+  */contents/*) [ -z "$UNREACHED" ] || { echo "dial tcp: i/o timeout" >&2; exit 1; }; echo '{"scripts":{"check":"x","ci:one":"x","ci:two":"x"}}' ;;
   */compare/main...abc) jq -n '{files: ($ENV.FILES | split(" ") | map({filename: .}))}' ;;
   *) echo "Unexpected: gh $*" >&2; exit 1 ;;
 esac
@@ -678,7 +701,7 @@ chmod +x "$MERGE/parts-bin/gh"
 # parts <files> [into] [app folder]: the scripts the check runs for a branch that changes those files.
 parts() {
   : > "$MERGE/output"
-  PATH="$MERGE/parts-bin:$PATH" FILES="$1" INTO="${2-main}" APP_DIR="${3:-app}" PACKAGE_JSON=app/package.json COMMIT=abc GITHUB_REPOSITORY=owner/name GITHUB_OUTPUT="$MERGE/output" bash -e "$MERGE/parts.sh" > "$MERGE/log"
+  PATH="$MERGE/parts-bin:$PATH" FILES="$1" INTO="${2-main}" APP_DIR="${3:-app}" PACKAGE_JSON=app/package.json COMMIT=abc UNREACHED="${UNREACHED:-}" GITHUB_REPOSITORY=owner/name GITHUB_OUTPUT="$MERGE/output" bash -e "$MERGE/parts.sh" > "$MERGE/log" || return
   sed -n 's/^scripts=//p' "$MERGE/output"
 }
 ALL='["ci:one","ci:two"]'
@@ -688,11 +711,44 @@ expect "$(parts "README.md scripts/x.ts")" "$ALL" "Docs and a script"
 expect "$(parts "README.md" "")" "$ALL" "Docs, not on their way into a branch"
 expect "$(parts "README.md" main .)" "$ALL" "Docs of an app at the root"
 expect "$(parts "$(seq -f "%g.md" -s " " 300)")" "$ALL" "More files than GitHub lists"
+if UNREACHED=yes parts "app/x.ts" > /dev/null 2>&1; then echo "It found no parts, and went on, where GitHub couldn't be reached"; exit 1; fi
+
+VARIANT=patient-gh
+PATIENT="$WORK_ALL/patient-gh"
+mkdir -p "$PATIENT/bin"
+# A stand-in for the real gh: it fails as FAILS says for as long as the file "left" holds tries, then answers with what it was told and what it read.
+cat > "$PATIENT/bin/gh" <<'SH'
+#!/usr/bin/env bash
+left=$(cat "$LEFT"); echo $((left - 1)) > "$LEFT"
+if [ "$left" -gt 0 ]; then echo "half an answer"; echo "$FAILS" >&2; exit 4; fi
+echo "$*"
+case "$*" in *" -") cat ;; esac
+SH
+chmod +x "$PATIENT/bin/gh"
+# ask <tries that fail> <how> <argument…>: what the patient gh prints, its exit code, and how often it told of a new try.
+ask() {
+  echo "$1" > "$PATIENT/left"; : > "$PATIENT/summary"
+  local status=0
+  LEFT="$PATIENT/left" FAILS="$2" PATIENT_GH="$PATIENT/bin/gh" PATIENT_GH_WAITS="0 0" GITHUB_STEP_SUMMARY="$PATIENT/summary" "$ROOT/.github/actions/patient-gh/bin/gh" "${@:3}" 2> "$PATIENT/errors" || status=$?
+  echo "$status $(wc -l < "$PATIENT/summary")"
+}
+UNREACHED='Get "https://api.github.com/x": dial tcp 192.0.2.1:443: i/o timeout'
+step "gh asks again when it can't reach GitHub, with the same input, and gives its last answer alone"
+expect "$(ask 0 "" api x | tr '\n' ' ')" "api x 0 0 " "At once"
+expect "$(echo body | ask 2 "$UNREACHED" issue create --body-file - | tr '\n' ' ')" "issue create --body-file - body 0 2 " "At the third try"
+expect "$(ask 3 "$UNREACHED" api x | tr '\n' ' ')$(cat "$PATIENT/errors")" "half an answer 4 2 $UNREACHED" "Never"
+step "What GitHub refused, or what may have got there, isn't asked again"
+expect "$(ask 1 "gh: Not Found (HTTP 404)" api x | tail -1)" "4 0" "Refused"
+expect "$(ask 1 "read tcp 192.0.2.1:443: i/o timeout" api x | tail -1)" "4 0" "Its answer lost"
+step "A job gets it once, however many of its actions ask for it"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][0]["run"])' "$ROOT/.github/actions/patient-gh/action.yml" > "$PATIENT/run.sh"
+for given in "" /usr/bin/gh; do PATIENT_GH="$given" PATH="$PATIENT/bin:$PATH" ACTION=/action GITHUB_ENV="$PATIENT/env" GITHUB_PATH="$PATIENT/path" bash -e "$PATIENT/run.sh"; done
+expect "$(cat "$PATIENT/env" "$PATIENT/path" | tr '\n' ' ')" "PATIENT_GH=$PATIENT/bin/gh /action/bin " "What the job gets"
 
 VARIANT=announce
 ANNOUNCE="$WORK_ALL/announce"
 mkdir -p "$ANNOUNCE/bin"
-uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][0]["run"])' "$ROOT/.github/actions/announce/action.yml" > "$ANNOUNCE/run.sh"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][-1]["run"])' "$ROOT/.github/actions/announce/action.yml" > "$ANNOUNCE/run.sh"
 # A stand-in for gh: it gives the commit's title, or fails to when TITLE is empty, and writes down the event sent.
 cat > "$ANNOUNCE/bin/gh" <<'SH'
 #!/usr/bin/env bash

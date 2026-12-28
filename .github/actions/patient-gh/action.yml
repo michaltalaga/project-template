@@ -1,0 +1,15 @@
+# Shared: a job's first step, where it needs GitHub's API. A check once failed, and a person was called, because GitHub
+# couldn't be reached for a minute. Every gh in the job then asks again, with nothing changed where it is called.
+name: Patient gh
+description: Has gh ask again, in this job, when GitHub can't be reached for a moment
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ACTION: ${{ github.action_path }}
+      run: |
+        # Several actions of a job may ask for it.
+        if [ -n "${PATIENT_GH:-}" ]; then exit 0; fi
+        echo "PATIENT_GH=$(command -v gh)" >> "$GITHUB_ENV"
+        echo "$ACTION/bin" >> "$GITHUB_PATH"

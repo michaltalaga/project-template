@@ -23,8 +23,9 @@
 #
 # Claude tries once per broken commit. When CI fails on a commit of the fixer's
 # own, it opens an issue instead of trying again, so it never loops; only a new conflict with main, which moved on
-# meanwhile, is Claude's to resolve again. When Claude ends with neither
-# a fix nor an issue of its own, one is opened for it, so a failure is never left without a word.
+# meanwhile, is Claude's to resolve again. A run that failed though nothing of the project did, such as for want of a network,
+# Claude starts again, once. When Claude ends with none of these and no issue of its own, one is opened for it, so a failure is
+# never left without a word.
 name: Fix CI
 
 on:
@@ -115,6 +116,7 @@ jobs:
           Never push to `main`.
         - An issue (step 7) says that this work isn't in `main` yet, and that pushing its fix to the same branch gets it there.
     steps:
+      - uses: michaltalaga/project-template/.github/actions/patient-gh@main
       # The run is read from GitHub, not taken from the event. An announcement comes from the run's last job,
       # so the run is waited for until it ends, which takes seconds, and its log is complete.
       # A branch's run may be one that an announcement started, which GitHub counts to the default branch, so the branch
@@ -136,7 +138,7 @@ jobs:
             author=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq .commit.author.email)
           fi
           printf '%s\n' "sha=$sha" "branch=$branch" "author=$author" "check=$check" \
-            "url=$(of_run .html_url)" "workflow=$(of_run .workflow_id)" "event=$(of_run .event)" >> "$GITHUB_OUTPUT"
+            "url=$(of_run .html_url)" "attempt=$(of_run .run_attempt)" "workflow=$(of_run .workflow_id)" "event=$(of_run .event)" >> "$GITHUB_OUTPUT"
       # Claude starts only when the tests failed, on a run of the default branch started by a push, by hand, by
       # an announcement or on a schedule, on the newest run of that workflow there (a later one tells whether main
       # is still broken), and on a commit that isn't its own. On a branch on its way into main, any failed job counts,
@@ -246,12 +248,14 @@ jobs:
             Follow `CLAUDE.md` and the rules it loads, as any session does.
             A command that starts by setting a variable is refused. Run the app's own from inside `${{ inputs.app-dir }}/`; its browser, where it has one, is installed.
             Nobody answers you, and your run ends with your first answer: write it only once you have pushed a fix, opened
-            an issue, or found that neither is needed, never to wait for something.
+            an issue, started the run again, or found that none of it is needed, never to wait for something.
 
             ${{ github.event.action == 'branch-failed' && env.ABOUT_BRANCH || '' }}
             ## Steps
 
             1. See what failed: `gh run view ${{ env.RUN_ID }} --log-failed`.
+               When nothing of the project failed, only what it runs on (GitHub or a package registry that couldn't be reached, a
+               machine that was lost), there is nothing to fix. ${{ steps.run.outputs.attempt == '1' && format('Start what failed again with `gh run rerun {0} --failed`, and stop: that run tells by itself what comes of it.', env.RUN_ID) || 'This run was started again already and failed once more, so go to step 7.' }}
             2. Find the commit that broke it: the commits since the last run of this workflow on this branch that passed
                (`gh run list --workflow ${{ steps.run.outputs.workflow }} --branch ${{ steps.run.outputs.branch }} --status success --limit 1`,
                then `git log <its commit>..HEAD`), and what each meant to do.
@@ -329,11 +333,17 @@ jobs:
           SINCE: ${{ steps.git.outputs.since }}
           RUN_URL: ${{ steps.run.outputs.url }}
           CHECK: ${{ steps.run.outputs.check }}
+          ATTEMPT: ${{ steps.run.outputs.attempt }}
           SAID: ${{ steps.said.outputs.words }}
           THIS_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mark="<!-- failing check: $CHECK -->"
           [ "$(git rev-parse "origin/$BRANCH")" = "$BEFORE" ] || { echo "$BRANCH has moved on, so it is tested again."; exit 0; }
+          # Once only: a run that fails again is told of, or it would be started for ever.
+          if [ "$ATTEMPT" = 1 ] && [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .run_attempt)" != 1 ]; then
+            echo "The run was started again, and tells by itself what comes of it."
+            exit 0
+          fi
           changed=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&since=$SINCE&per_page=100")
           if jq -e --arg mark "$mark" 'any(.[]; .pull_request == null and ((.body // "") | contains($mark)))' <<< "$changed" > /dev/null; then
             echo "An issue tells of it."
@@ -358,6 +368,7 @@ jobs:
       actions: read
       issues: write
     steps:
+      - uses: michaltalaga/project-template/.github/actions/patient-gh@main
       - name: Which check passed?
         id: check
         env:

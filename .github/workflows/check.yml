@@ -37,10 +37,11 @@ jobs:
   parts:
     name: Find the parts
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       scripts: ${{ steps.list.outputs.scripts }}
     steps:
+      - uses: michaltalaga/project-template/.github/actions/patient-gh@main
       - name: List the app's ci:<part> scripts, or check alone
         id: list
         env:
@@ -50,12 +51,14 @@ jobs:
           COMMIT: ${{ inputs.ref || github.sha }}
           INTO: ${{ inputs.into }}
         run: |
+          # An app that can't be read is no app without parts: this job fails then, not one after it that finds none.
+          set -o pipefail
           scripts=$(gh api "repos/$GITHUB_REPOSITORY/contents/${PACKAGE_JSON#./}?ref=$COMMIT" -H "Accept: application/vnd.github.raw" \
             | jq -c '[.scripts // {} | keys_unsorted[] | select(startswith("ci:"))] | if length == 0 then ["check"] else . end')
           if [ -n "$INTO" ] && [ "$APP_DIR" != . ]; then
             # GitHub lists at most 300 files of a comparison: with that many, some may be missing, so the app is checked.
             only_docs=$(gh api "repos/$GITHUB_REPOSITORY/compare/$INTO...$COMMIT" \
-              | jq --arg app "$APP_DIR/" '[.files[] | .filename, (.previous_filename // empty)] | length < 300 and all(endswith(".md") and (startswith($app) | not))')
+              | jq --arg app "$APP_DIR/" '[.files[] | .filename, (.previous_filename // empty)] | length < 300 and all(endswith(".md") and (startswith($app) | not))') || only_docs=false
             if [ "$only_docs" = true ]; then scripts='[]'; fi
           fi
           echo "Parts: $scripts"

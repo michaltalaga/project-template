@@ -22,6 +22,7 @@ inputs:
 runs:
   using: composite
   steps:
+    - uses: michaltalaga/project-template/.github/actions/patient-gh@main
     - name: Announce ${{ inputs.event }}
       shell: bash
       env:

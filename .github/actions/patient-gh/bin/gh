@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Stands before the real gh, $PATIENT_GH, and runs it again when it never got through to GitHub. Only then: a request that
+# got there may have done its work, though its answer was lost, and one that GitHub refused is refused again.
+# It says so on the run's page alone, as callers read both what gh prints and its errors.
+set -uo pipefail
+
+# How long to wait before each new try, in seconds. A try gives up by itself after half a minute.
+WAITS=${PATIENT_GH_WAITS:-5 15 45}
+kept=$(mktemp -d)
+trap 'rm -rf "$kept"' EXIT
+
+# What gh is to read ("-") is kept for the next try.
+input=/dev/stdin
+case " $* " in *" - "*) input="$kept/in"; cat > "$input" ;; esac
+
+for wait in $WAITS last; do
+  if [ "$input" = /dev/stdin ]; then "$PATIENT_GH" "$@"; else "$PATIENT_GH" "$@" < "$input"; fi > "$kept/out" 2> "$kept/err"
+  status=$?
+  if [ "$status" = 0 ] || [ "$wait" = last ] || ! grep -qE 'dial tcp|error connecting to|TLS handshake timeout' "$kept/err"; then break; fi
+  echo "GitHub couldn't be reached, so it was asked again after $wait s." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  sleep "$wait"
+done
+cat "$kept/out"
+cat "$kept/err" >&2
+exit "$status"
