@@ -304,17 +304,20 @@ done
 step "The CI fixer opens an issue when Claude left neither a fix nor an issue, saying why it ended"
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"]["fix"]["steps"] if step.get("id") == "silent"))' "$FIXER" > "$FIX/silent.sh"
 mkdir -p "$FIX/silent-bin"
-# A stand-in for gh: the issues changed since Claude started are in ISSUES, run 7 is at its try NOW, and an issue it opens is written down.
+# A stand-in for gh: the issues changed since Claude started are in ISSUES, listed from the look numbered LISTED_AT on, run 7 is at its try NOW,
+# and an issue it opens is written down.
 cat > "$FIX/silent-bin/gh" <<'SH'
 #!/usr/bin/env bash
 case "$1 $2" in
-  "api "*/issues\?*since=2026-01-01T00:00:00Z*) echo "$ISSUES" ;;
+  "api "*/issues\?*since=2026-01-01T00:00:00Z*) echo >> "$LOOKS"; if [ "$(wc -l < "$LOOKS")" -ge "${LISTED_AT:-1}" ]; then echo "$ISSUES"; else echo '[]'; fi ;;
   "api "*/actions/runs/7) echo "$NOW" ;;
   "issue create") cat > "$OPENED" ;;
   *) echo "Unexpected: gh $*" >&2; exit 1 ;;
 esac
 SH
-chmod +x "$FIX/silent-bin/gh"
+# Nobody waits here between one look and the next.
+printf '#!/usr/bin/env bash\n' > "$FIX/silent-bin/sleep"
+chmod +x "$FIX/silent-bin/gh" "$FIX/silent-bin/sleep"
 git -C "$FIX/person" push --quiet origin HEAD:to-main/silent
 git clone --quiet --branch to-main/silent "$FIX/origin.git" "$FIX/silent"
 before=$(git -C "$FIX/silent" rev-parse HEAD)
@@ -329,7 +332,8 @@ echo '[{"type":"system"},{"type":"result","result":"I wait for the tests.\nThey 
 # told_of <issues> [what Claude said, a file] [the try that failed] [the try the run is at now]: the issue opened, if any.
 told_of() {
   : > "$FIX/opened"
-  (cd "$FIX/silent" && PATH="$FIX/silent-bin:$PATH" ISSUES="$1" SAID="$(last_words "${2:-}")" ATTEMPT="${3:-1}" NOW="${4:-${3:-1}}" RUN_ID=7 OPENED="$FIX/opened" BRANCH=to-main/silent BEFORE="$before" SINCE=2026-01-01T00:00:00Z RUN_URL=https://example.com/7 CHECK="11 to-main/silent" THIS_RUN=https://example.com/8 GITHUB_REPOSITORY=owner/name bash -eo pipefail "$FIX/silent.sh" > /dev/null)
+  : > "$FIX/looks"
+  (cd "$FIX/silent" && PATH="$FIX/silent-bin:$PATH" ISSUES="$1" LOOKS="$FIX/looks" SAID="$(last_words "${2:-}")" ATTEMPT="${3:-1}" NOW="${4:-${3:-1}}" RUN_ID=7 OPENED="$FIX/opened" BRANCH=to-main/silent BEFORE="$before" SINCE=2026-01-01T00:00:00Z RUN_URL=https://example.com/7 CHECK="11 to-main/silent" THIS_RUN=https://example.com/8 GITHUB_REPOSITORY=owner/name bash -eo pipefail "$FIX/silent.sh" > /dev/null)
   cat "$FIX/opened"
 }
 issue=$(told_of '[{"number":1,"body":"<!-- failing check: 11 -->"}]' "$FIX/said.json")
@@ -338,6 +342,7 @@ for part in 'https://example.com/8' '> I wait for the tests.' '> They run.' '   
 done
 [ -n "$(told_of '[]')" ] || { echo "It opened no issue when Claude said nothing at all"; exit 1; }
 [ -z "$(told_of '[{"number":1,"body":"Why.\n<!-- failing check: 11 to-main/silent -->"}]')" ] || { echo "It opened a second issue about what Claude had told of"; exit 1; }
+[ -z "$(LISTED_AT=3 told_of '[{"number":1,"body":"<!-- failing check: 11 to-main/silent -->"}]')" ] || { echo "It opened a second issue about one that GitHub listed late"; exit 1; }
 [ -z "$(told_of '[]' "" 1 2)" ] || { echo "It opened an issue about a run that Claude had started again"; exit 1; }
 [ -n "$(told_of '[]' "" 2 3)" ] || { echo "It opened no issue about a run that failed again after it was started again"; exit 1; }
 commit_as "$FIX/person" person@example.com

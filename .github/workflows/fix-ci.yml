@@ -344,11 +344,15 @@ jobs:
             echo "The run was started again, and tells by itself what comes of it."
             exit 0
           fi
-          changed=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&since=$SINCE&per_page=100")
-          if jq -e --arg mark "$mark" 'any(.[]; .pull_request == null and ((.body // "") | contains($mark)))' <<< "$changed" > /dev/null; then
-            echo "An issue tells of it."
-            exit 0
-          fi
+          # Looked for again after a while, as GitHub lists an issue only some seconds after it was opened, often Claude's last act.
+          for wait in 0 10 20; do
+            sleep "$wait"
+            changed=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&since=$SINCE&per_page=100")
+            if jq -e --arg mark "$mark" 'any(.[]; .pull_request == null and ((.body // "") | contains($mark)))' <<< "$changed" > /dev/null; then
+              echo "An issue tells of it."
+              exit 0
+            fi
+          done
           {
             echo "CI failed on ${BEFORE:0:7}: $RUN_URL. Claude was to fix it and ended with neither a fix nor an issue: $THIS_RUN."
             [[ ! "$BRANCH" =~ $ON_ITS_WAY ]] || echo "This work isn't in \`main\` yet: pushing its fix to the same branch gets it there."
