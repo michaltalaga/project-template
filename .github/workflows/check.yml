@@ -69,24 +69,30 @@ jobs:
     needs: parts
     if: needs.parts.outputs.scripts != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Each step has a limit of its own, all of them together below the job's: a step out of time fails its part. A job out of
+    # time counts as cancelled, as one does that a newer commit ended, so nobody would be told and nothing mended.
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
         script: ${{ fromJSON(needs.parts.outputs.scripts) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: michaltalaga/project-template/.github/actions/fetch-code@main
+        timeout-minutes: 15
         with:
           ref: ${{ inputs.ref }}
       - uses: michaltalaga/project-template/.github/actions/setup-node-app@main
+        timeout-minutes: 15
         with:
           app-dir: ${{ inputs.app-dir }}
       - name: Hook and script tests
         if: strategy.job-index == 0
+        timeout-minutes: 5
         run: |
           mapfile -t tests < <(git ls-files '.claude/hooks/*.test.ts' '.github/scripts/*.test.ts')
           if [ "${#tests[@]}" -gt 0 ]; then node --test "${tests[@]}"; fi
       - name: npm run ${{ matrix.script }}
+        timeout-minutes: 30
         working-directory: ${{ inputs.app-dir }}
         env:
           SCRIPT: ${{ matrix.script }}

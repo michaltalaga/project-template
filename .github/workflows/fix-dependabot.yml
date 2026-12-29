@@ -85,7 +85,7 @@ jobs:
           [ "$tip" = "$HEAD_SHA" ] || failed=false
           echo "tests_failed=$failed" >> "$GITHUB_OUTPUT"
       - if: steps.gate.outputs.tests_failed == 'true'
-        uses: actions/checkout@v7
+        uses: michaltalaga/project-template/.github/actions/fetch-code@main
         with:
           ref: ${{ github.event.workflow_run.head_branch }}
           fetch-depth: 0

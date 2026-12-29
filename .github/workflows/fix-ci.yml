@@ -190,7 +190,7 @@ jobs:
             --body "CI failed on ${HEAD_SHA:0:7}, a fix Claude pushed: $RUN_URL. Claude tries once per broken commit, so a person needs to look.
           <!-- failing check: $CHECK -->"
       - if: steps.gate.outputs.fix == 'true'
-        uses: actions/checkout@v7
+        uses: michaltalaga/project-template/.github/actions/fetch-code@main
         with:
           ref: ${{ steps.run.outputs.branch }}
           fetch-depth: 0

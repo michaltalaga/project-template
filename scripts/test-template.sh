@@ -11,7 +11,7 @@
 # it pushed, starts on a branch only while that stands at the commit that failed, and opens an issue when Claude left neither a fix nor an issue, nor started the run again; its issues are closed once the check they tell of passes;
 # the Dependabot fixer starts only while the branch stands at the commit that failed, merges only a fix that passes, and otherwise says why on the PR;
 # a branch that passed is merged into main, forward or beside newer work, and deleted, but not when it has moved on or conflicts with main; the issues about any other branch that main holds by then are closed too;
-# one that conflicts already isn't even tested, unless only in the notes that both sides added, which are joined; the check runs nothing for a branch that changes only Markdown outside the app; gh asks again while GitHub can't be reached; an announcement carries the commit's title; and in a project made from two
+# one that conflicts already isn't even tested, unless only in the notes that both sides added, which are joined; the check runs nothing for a branch that changes only Markdown outside the app; gh asks again while GitHub can't be reached, and a fetch gives up when it stops sending; an announcement carries the commit's title; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
 # its own, refuses a working tree with changes, and stops at a conflict.
 # Needs node, npm, git, uv, jq and shellcheck.
@@ -749,6 +749,41 @@ step "A job gets it once, however many of its actions ask for it"
 uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][0]["run"])' "$ROOT/.github/actions/patient-gh/action.yml" > "$PATIENT/run.sh"
 for given in "" /usr/bin/gh; do PATIENT_GH="$given" PATH="$PATIENT/bin:$PATH" ACTION=/action GITHUB_ENV="$PATIENT/env" GITHUB_PATH="$PATIENT/path" bash -e "$PATIENT/run.sh"; done
 expect "$(cat "$PATIENT/env" "$PATIENT/path" | tr '\n' ' ')" "PATIENT_GH=$PATIENT/bin/gh /action/bin " "What the job gets"
+
+VARIANT=fetch-code
+FETCH="$WORK_ALL/fetch-code"
+mkdir -p "$FETCH/home"
+uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["runs"]["steps"][0]["run"])' "$ROOT/.github/actions/fetch-code/action.yml" > "$FETCH/run.sh"
+step "A fetch gives up when GitHub stops sending"
+# A stand-in for GitHub that takes a request, begins an answer and never goes on.
+node -e '
+  const server = require("node:net").createServer((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", () => socket.write("HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: 1000\r\n\r\n001e# service"));
+  });
+  server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+' > "$FETCH/port" &
+SILENT=$!
+until [ -s "$FETCH/port" ]; do sleep 0.1; done
+HOME="$FETCH/home" SILENCE_SECONDS=2 bash -e "$FETCH/run.sh"
+status=0
+HOME="$FETCH/home" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 timeout 30 git ls-remote "http://127.0.0.1:$(cat "$FETCH/port")/x.git" > /dev/null 2> "$FETCH/errors" || status=$?
+kill "$SILENT"
+expect "$status $(grep -c "too slow" "$FETCH/errors")" "128 1" "How the fetch ends"
+step "What takes long in the shared checks fails by a limit of its own, before its job is out of time, which would count as cancelled"
+expect "$(uvx --quiet --with pyyaml python -I - "$ROOT"/.github/workflows/{check,into-main}.yml <<'PY'
+import sys, yaml
+QUICK = ("announce@main", "join-notes@main", "patient-gh@main")
+for file in sys.argv[1:]:
+    for name, job in yaml.safe_load(open(file))["jobs"].items():
+        steps = job.get("steps", [])
+        if not any("fetch-code@" in step.get("uses", "") for step in steps): continue
+        for step in steps:
+            if "timeout-minutes" not in step and not step.get("uses", "").endswith(QUICK): print(name, "has no limit for", step.get("name") or step["uses"])
+        if sum(step.get("timeout-minutes", 0) for step in steps) >= job["timeout-minutes"]: print(name, "is out of time before its steps are")
+PY
+)" "" "What has no limit"
+expect "$(grep -rl "uses: actions/checkout" "$ROOT/.github" | sort | sed "s#$ROOT/##" | tr '\n' ' ')" ".github/actions/fetch-code/action.yml .github/workflows/test-template.yml " "What fetches the code by itself"
 
 VARIANT=announce
 ANNOUNCE="$WORK_ALL/announce"

@@ -64,10 +64,12 @@ jobs:
     name: Look for conflicts with main
     needs: branch
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Above its steps' limits together, as in check.yml and in the jobs below, so that what runs out of time is announced as failed.
+    timeout-minutes: 25
     steps:
       # The history, and none of the project's files but these: only those both sides changed are fetched to be compared.
-      - uses: actions/checkout@v7
+      - uses: michaltalaga/project-template/.github/actions/fetch-code@main
+        timeout-minutes: 15
         with:
           ref: main
           fetch-depth: 0
@@ -75,6 +77,7 @@ jobs:
       - uses: michaltalaga/project-template/.github/actions/join-notes@main
       - name: Would it merge?
         id: look
+        timeout-minutes: 5
         env:
           BRANCH: ${{ needs.branch.outputs.name }}
           COMMIT: ${{ needs.branch.outputs.commit }}
@@ -106,9 +109,10 @@ jobs:
     needs: [branch, check]
     if: needs.check.outputs.ran == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: michaltalaga/project-template/.github/actions/fetch-code@main
+        timeout-minutes: 15
         with:
           ref: main
           fetch-depth: 0
@@ -116,6 +120,7 @@ jobs:
       - uses: michaltalaga/project-template/.github/actions/join-notes@main
       - name: Join them here
         id: join
+        timeout-minutes: 5
         env:
           COMMIT: ${{ needs.branch.outputs.commit }}
         run: |
@@ -129,12 +134,14 @@ jobs:
           fi
       - if: steps.join.outputs.new == 'true'
         uses: actions/setup-node@v7
+        timeout-minutes: 5
         with:
           node-version-file: ${{ inputs.app-dir }}/.nvmrc
           cache: npm
           cache-dependency-path: ${{ inputs.app-dir }}/package-lock.json
       - name: Type-check it and run its quick tests
         id: check
+        timeout-minutes: 30
         if: steps.join.outputs.new == 'true'
         working-directory: ${{ inputs.app-dir }}
         run: |
@@ -154,7 +161,7 @@ jobs:
     needs: [branch, check, joined]
     if: ${{ !cancelled() && needs.check.result == 'success' && (needs.joined.result == 'success' || needs.joined.result == 'skipped') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
     permissions:
       contents: write
     outputs:
@@ -162,7 +169,8 @@ jobs:
       commit: ${{ steps.merge.outputs.commit }}
     steps:
       # As in the job that looks for conflicts. Nothing of the project's runs here.
-      - uses: actions/checkout@v7
+      - uses: michaltalaga/project-template/.github/actions/fetch-code@main
+        timeout-minutes: 15
         with:
           ref: main
           fetch-depth: 0
@@ -171,6 +179,7 @@ jobs:
       - uses: michaltalaga/project-template/.github/actions/patient-gh@main
       - name: Merge the branch and delete it
         id: merge
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ needs.branch.outputs.name }}
@@ -222,6 +231,7 @@ jobs:
       # it would stay open for good. The branch itself stays: no workflow deletes one it didn't merge.
       - name: Find the other branches that main holds already
         id: others
+        timeout-minutes: 5
         if: steps.merge.outputs.commit != ''
         continue-on-error: true
         env:

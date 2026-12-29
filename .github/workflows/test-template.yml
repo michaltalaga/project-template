@@ -26,3 +26,21 @@ jobs:
         run: pipx install uv
       - name: Render and check
         run: scripts/test-template.sh
+
+  # What the shared check counts on and only GitHub can show (check.yml): a step out of time fails, where a job would count as cancelled.
+  # The code is fetched as projects do it, too, by what is on main.
+  limits:
+    name: A step out of time fails
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: michaltalaga/project-template/.github/actions/fetch-code@main
+        timeout-minutes: 2
+      - id: slow
+        timeout-minutes: 1
+        continue-on-error: true
+        run: sleep 150
+      - name: It failed, and the code is here
+        env:
+          OUTCOME: ${{ steps.slow.outcome }}
+        run: '[ "$OUTCOME" = failure ] && [ -f copier.yml ]'
