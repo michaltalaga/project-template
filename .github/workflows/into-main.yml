@@ -67,12 +67,15 @@ jobs:
     # Above its steps' limits together, as in check.yml and in the jobs below, so that what runs out of time is announced as failed.
     timeout-minutes: 25
     steps:
-      # The history, and none of the project's files but these: only those both sides changed are fetched to be compared.
+      # The history with every small file in it, but not the large ones, and none of the project's files written out but these.
+      # Told to leave out all files (blob:none), git fetches what it compares as it goes, and gives up where the two sides had
+      # joined by several ways before: it then asks GitHub for a file it has just made itself, by merging those.
       - uses: michaltalaga/project-template/.github/actions/fetch-code@main
         timeout-minutes: 15
         with:
           ref: main
           fetch-depth: 0
+          filter: blob:limit=512k
           sparse-checkout: .github
       - uses: michaltalaga/project-template/.github/actions/join-notes@main
       - name: Would it merge?
@@ -116,7 +119,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-          filter: blob:none
+          filter: blob:limit=512k
       - uses: michaltalaga/project-template/.github/actions/join-notes@main
       - name: Join them here
         id: join
@@ -174,6 +177,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          filter: blob:limit=512k
           sparse-checkout: .github
       - uses: michaltalaga/project-template/.github/actions/join-notes@main
       - uses: michaltalaga/project-template/.github/actions/patient-gh@main

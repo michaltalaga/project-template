@@ -36,7 +36,18 @@ test("a note that both sides changed, or one changed and the other deleted, is l
   assert.equal(joinNotes(before, file(["- A"]), file(["- A", "- B, theirs"])), undefined);
 });
 
-test("so are notes in another order, and a change to more than notes", () => {
-  assert.equal(joinNotes(before, file(["- A", "- B", "- ours"]), file(["- B", "- A"])), undefined);
+test("so is a change to more than notes on one side", () => {
   assert.equal(joinNotes(before, file(["- A", "- B", "- ours"]), `${before}\n## Preferences\n`), undefined);
+});
+
+test("notes that the two sides have in another order stay in ours, with the new ones put in", () => {
+  assert.equal(joinNotes(before, file(["- A", "- B", "- ours"]), file(["- B", "- theirs", "- A"])), file(["- A", "- B", "- theirs", "- ours"]));
+});
+
+test("a note that stands twice, or in two sections, is there once", () => {
+  assert.equal(joinNotes(before, file(["- A", "- B", "- same", "- A"]), file(["- A", "- B"], ["- L1", "- same"])), file(["- A", "- B", "- same"]));
+});
+
+test("a conflict left in the file before both sides, as git leaves one where they have several beginnings, isn't theirs", () => {
+  assert.equal(joinNotes(file(["- A", "<<<<<<< ours", "- B", "=======", "- B, changed", ">>>>>>> theirs"]), file(["- A", "- B", "- B, changed", "- ours"]), file(["- A", "- B, changed", "- B", "- theirs"])), file(["- A", "- B", "- theirs", "- B, changed", "- ours"]));
 });

@@ -9,9 +9,6 @@ if (before === undefined || ours === undefined || theirs === undefined) throw ne
 
 const read = (file: string): string => readFileSync(file, "utf8");
 const joined = joinNotes(read(before), read(ours), read(theirs));
-// Git's own merge first, as it also takes changes to the rest of the file.
-const { status } = spawnSync("git", ["merge-file", "--quiet", ours, before, theirs]);
-if (status !== 0) {
-  if (joined === undefined) process.exitCode = 1;
-  else writeFileSync(ours, joined);
-}
+// Git's own merge takes changes to the rest of the file, but leaves a note twice where both sides have it in another place.
+if (joined !== undefined) writeFileSync(ours, joined);
+else if (spawnSync("git", ["merge-file", "--quiet", ours, before, theirs]).status !== 0) process.exitCode = 1;
