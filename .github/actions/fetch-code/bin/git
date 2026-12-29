@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Stands before the real git, $PATIENT_GIT, and ends what fetches from GitHub once it has taken longer than it ever should: a
+# checkout fetches too, the files left out at first. The one asking then tries again, as after any other failure.
+set -euo pipefail
+
+# The largest project's fetch takes half a minute; actions/checkout tries three times, within fetch-code's 15 minutes.
+LIMIT=${FETCH_SECONDS:-180}
+# Told by the job, which a program may hide from what it runs.
+GIT=${PATIENT_GIT:-/usr/bin/git}
+
+for word in "$@"; do
+  case "$word" in
+    fetch | checkout) exec timeout --kill-after=10 "$LIMIT" "$GIT" "$@" ;;
+  esac
+done
+exec "$GIT" "$@"

@@ -765,11 +765,19 @@ node -e '
 ' > "$FETCH/port" &
 SILENT=$!
 until [ -s "$FETCH/port" ]; do sleep 0.1; done
-HOME="$FETCH/home" SILENCE_SECONDS=2 bash -e "$FETCH/run.sh"
+for given in "" /usr/bin/git; do HOME="$FETCH/home" SILENCE_SECONDS=2 PATIENT_GIT="$given" ACTION=/action GITHUB_ENV="$FETCH/env" GITHUB_PATH="$FETCH/path" bash -e "$FETCH/run.sh"; done
+expect "$(cat "$FETCH/env" "$FETCH/path" | tr '\n' ' ')" "PATIENT_GIT=$(command -v git) /action/bin " "What the job gets, once"
 status=0
 HOME="$FETCH/home" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 timeout 30 git ls-remote "http://127.0.0.1:$(cat "$FETCH/port")/x.git" > /dev/null 2> "$FETCH/errors" || status=$?
-kill "$SILENT"
 expect "$status $(grep -c "too slow" "$FETCH/errors")" "128 1" "How the fetch ends"
+step "It does so too where git doesn't notice the silence, and leaves alone whatever else git is asked"
+status=0
+git init --quiet "$FETCH/copy"
+patient_git() { NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 FETCH_SECONDS=2 PATIENT_GIT="$(command -v git)" "$ROOT/.github/actions/fetch-code/bin/git" -C "$FETCH/copy" "$@"; }
+HOME="$FETCH/no-home" patient_git -c protocol.version=2 fetch --depth=1 "http://127.0.0.1:$(cat "$FETCH/port")/x.git" > /dev/null 2>&1 || status=$?
+kill "$SILENT"
+expect "$status" "124" "How a fetch ends that git waits for"
+expect "$(patient_git symbolic-ref HEAD) $(patient_git rev-parse --verify --quiet HEAD || echo "$?")" "$(git -C "$FETCH/copy" symbolic-ref HEAD) 1" "What git answers"
 step "What takes long in the shared checks fails by a limit of its own, before its job is out of time, which would count as cancelled"
 expect "$(uvx --quiet --with pyyaml python -I - "$ROOT"/.github/workflows/{check,into-main}.yml <<'PY'
 import sys, yaml

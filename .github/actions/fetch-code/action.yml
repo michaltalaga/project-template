@@ -1,7 +1,8 @@
 # Shared: how every job here gets the project's code: actions/checkout, which doesn't wait for good. Now and then GitHub stops
 # sending in the middle and git, by itself, waits until the job is out of time: four times in one day in one project, half
-# an hour each. Told how long a silence may last, it gives up, and the checkout asks again.
-# The setting stays for the rest of the job, so a fetch in a later step gives up as well.
+# an hour each. Told how long a silence may last, it gives up, and the checkout asks again. Once it didn't notice the silence, for
+# 15 minutes (2026-12-29), so bin/git ends a fetch that takes far longer than any should, whatever holds it up.
+# Both stay for the rest of the job, so a fetch in a later step gives up as well.
 name: Fetch the code
 description: actions/checkout, which gives up when GitHub stops sending, and tries again
 inputs:
@@ -22,10 +23,16 @@ runs:
   steps:
     - name: Wait a minute for GitHub, not for good
       shell: bash
+      env:
+        ACTION: ${{ github.action_path }}
       run: |
         # Fewer bytes a second than this, for this many seconds, is a silence.
         git config --global http.lowSpeedLimit 1000
         git config --global http.lowSpeedTime "${SILENCE_SECONDS:-60}"
+        # A job may fetch the code more than once.
+        if [ -n "${PATIENT_GIT:-}" ]; then exit 0; fi
+        echo "PATIENT_GIT=$(command -v git)" >> "$GITHUB_ENV"
+        echo "$ACTION/bin" >> "$GITHUB_PATH"
     # The checkout fetches again by itself, three times in all, but not the files it left out at first (filter), which it
     # gets as it writes them. So all of it is tried twice.
     - uses: actions/checkout@v7
