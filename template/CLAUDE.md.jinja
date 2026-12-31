@@ -12,7 +12,7 @@ Templates layered on top of this one (any other `.copier-answers.<name>.yml` in 
 
 ## Shared memory
 
-When you learn something lasting (a decision, a preference of {{ owner_name }}'s, a fact that cost effort to find), add it to `docs/memory.md` in one line, in the same commit as the work. Save memory nowhere else: not in Claude Code's auto memory (`~/.claude/projects/*/memory`) and not in a project's own memory, because only the repository is seen by every session. Don't record what the code, this file or the git history already says.
+When you learn something lasting (a decision, a preference of {{ owner_name }}'s, a fact that cost effort to find), add it to `docs/memory.md` in one line of about 40 words at most, in the same commit as the work: what was decided or learned, by whom and when, and why, never how it was built. Save memory nowhere else: not in Claude Code's auto memory (`~/.claude/projects/*/memory`) and not in a project's own memory, because only the repository is seen by every session. Don't record what the code, this file or the git history already says.
 
 @docs/memory.md
 
@@ -78,7 +78,11 @@ Nothing is done until it is tested. Every change is covered by tests in the same
 
 ## Documentation
 
-Write as little as needed. The code is the source of truth for how things work, so documentation says only what the code can't: the intent, the high-level design and why a choice was made. Never restate the code (file lists, function signatures, step-by-step logic), so that a code change that keeps the intent needs no doc change.
+Write as little as needed. The code is the source of truth for how things work, so documentation, `.claude/rules/` included, says only what the code can't: the intent, the high-level design, why a choice was made and what was turned down.
+
+- **Never a second copy of the code**: not how the finished thing behaves, looks or is laid out, no sizes, numbers or exceptions, no lists of files, functions or steps, however correct.
+- **The test for each sentence:** if a change to the code that keeps the intent would make it wrong, leave it out. So most changes to the code touch no doc; when yours does, ask what the intent was that changed.
+- **What you chose by yourself** goes in your answer to {{ owner_name }}, not in a doc.
 
 ## How we work
 
