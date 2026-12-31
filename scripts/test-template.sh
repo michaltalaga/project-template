@@ -11,7 +11,7 @@
 # it pushed, starts on a branch only while that stands at the commit that failed, and opens an issue when Claude left neither a fix nor an issue, nor started the run again; its issues are closed once the check they tell of passes;
 # the Dependabot fixer starts only while the branch stands at the commit that failed, merges only a fix that passes, and otherwise says why on the PR;
 # a branch that passed is merged into main, forward or beside newer work, and deleted, but not when it has moved on or conflicts with main; the issues about any other branch that main holds by then are closed too;
-# one that conflicts already isn't even tested, unless only in the notes that both sides added, which are joined; the check runs nothing for a branch that changes only Markdown outside the app; gh asks again while GitHub can't be reached, and a fetch gives up when it stops sending; the docs cleanup goes through every doc, keeps of each run only its own doc's changes, and tells how much is left; an announcement carries the commit's title; and in a project made from two
+# one that conflicts already isn't even tested, unless only in the notes that both sides added, which are joined; the check runs nothing for a branch that changes only Markdown outside the app; gh asks again while GitHub can't be reached, and a fetch gives up when it stops sending; the docs cleanup goes through every doc, names the notes that are still long for a second run, keeps of each run only its own doc's changes, and tells how much is left; an announcement carries the commit's title; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
 # its own, refuses a working tree with changes, and stops at a conflict.
 # Needs node, npm, git, uv, jq and shellcheck.
@@ -800,6 +800,7 @@ mkdir -p "$CLEANUP/bin" "$CLEANUP/project/docs" "$CLEANUP/project/.claude/rules"
 docs_script() { uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"] if sys.argv[3] in (step.get("name"), step.get("id"))))' "$ROOT/.github/workflows/docs-cleanup.yml" "$1" "$2"; }
 docs_script docs docs > "$CLEANUP/list.sh"
 docs_script clean "Leave only this run's part in the doc" > "$CLEANUP/take-part.sh"
+docs_script clean "Which notes are still long" > "$CLEANUP/long.sh"
 docs_script clean "Hand on this part of the doc, and nothing else" > "$CLEANUP/hand-on.sh"
 docs_script pull-request together > "$CLEANUP/together.sh"
 in_docs() { git -C "$CLEANUP/project" -c user.name=test -c user.email=test@example.com "$@"; }
@@ -839,6 +840,16 @@ MEMORY="$(wc -l < "$CLEANUP/project/docs/memory.md")"
 PARTS="$(to_clean workflow_dispatch 0 "" 1000 | jq -c '[.[] | select(.doc == "docs/memory.md")]')"
 expect "$(jq -r 'map("\(.part)/\(.parts) \(.from)-\(.to)") | join(", ")' <<< "$PARTS")" "1/3 1-5, 2/3 6-7, 3/3 8-$MEMORY" "The parts"
 ALL="$(jq -c '[{doc: "docs/a plan.md", part: 1, parts: 1, from: 1, to: 1}] + .' <<< "$PARTS")"
+
+step "The notes that are still long after a run are named for a second one"
+# still_long <doc>: what the second run is told of it.
+still_long() { : > "$CLEANUP/output"; (cd "$CLEANUP/project" && DOC="$1" WORDS_A_NOTE=60 GITHUB_OUTPUT="$CLEANUP/output" bash -e "$CLEANUP/long.sh"); sed -n 's/^notes=//p' "$CLEANUP/output"; }
+{ echo "# Notes"; echo; long text; echo; echo "- $(long note)"; echo "- A short one."; echo "- one $(long note)"; } > "$CLEANUP/project/notes.md"
+expect "$(still_long notes.md)" "5 (300 words), 7 (301 words)" "The long notes, but no text beside them"
+echo "- A short one." > "$CLEANUP/project/notes.md"
+expect "$(still_long notes.md)" "" "With none that is long"
+expect "$(still_long gone.md)" "" "With the doc gone"
+rm "$CLEANUP/project/notes.md"
 
 step "Of each run only its own part is kept, and the PR tells how much is left of each doc"
 # clean_part <number> <answer> <what the run does to the doc>: a run for that part of ALL.

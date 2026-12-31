@@ -1,7 +1,8 @@
 # Shared: weekly docs cleanup. Claude cuts each of a project's markdown docs down
 # to what the code can't say, and all of it becomes one PR for the owner to review.
 # Each doc has a run of Claude of its own, a long one a run for each part of it, as one run
-# for all of a long doc gives up on it. None of them can commit or push.
+# for all of a long doc gives up on it, and the notes in docs/memory.md that are still long
+# after that a second one. None of them can commit or push.
 # The project's caller sets the schedule and passes CLAUDE_CODE_OAUTH_TOKEN.
 name: Docs cleanup
 
@@ -72,7 +73,7 @@ jobs:
     needs: docs
     if: needs.docs.outputs.parts != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 65
     permissions:
       contents: read
     strategy:
@@ -121,7 +122,7 @@ jobs:
             - the high-level design: the few ideas the whole rests on;
             - something about the world outside the code that took effort to find out;
             - what a person or an agent has to do or to keep to;
-            - what is planned and not built yet.
+            - what is planned and not built yet, or is still for the owner to pick or judge.
 
             It goes if it tells:
 
@@ -143,7 +144,7 @@ jobs:
             4. Add nothing new, and leave a sentence alone that passes the test.
             5. If the doc passes the test as it is, change nothing.
 
-            `docs/memory.md` is read into every session, so each word of it costs every time. An entry there is one or two sentences, about 40 words at most: what was decided or learned, by whom and when, and why. How a lesson was come by goes, what to do about it stays. An entry that another doc or a rule tells as well shrinks to the decision and its link, or goes. So does one about something that no longer exists, unless it stops somebody from trying it again.
+            `docs/memory.md` is read into every session, so each word of it costs every time. An entry there is one or two sentences, about 40 words at most: what was decided or learned, by whom and when, and why. How a lesson was come by goes, what to do about it stays. An entry that another doc or a rule tells as well shrinks to the decision and its link, or goes. So does one about something that no longer exists, unless it stops somebody from trying it again. Where you keep something an agent chose by itself, the entry still says so, or it reads as the owner's decision.
 
             Lessons (how a tool, a library or a machine behaves, what went wrong and what to do about it) are found out at a price and mostly written nowhere else. Shorten each, but drop one only once you have searched the code and seen that nothing it is about is used any more.
 
@@ -151,6 +152,37 @@ jobs:
 
             - `removed`: what kinds of things you took out, in one or two plain sentences; empty if nothing.
             - `flagged`: what the owner should know, one short sentence each: what you weren't sure about, and what is outdated or contradicts the code in a file you may not edit. Usually empty.
+      # A run may shorten a few notes of its part and stop, so what is still long is counted, and gets one more run.
+      - name: Which notes are still long
+        id: long
+        if: matrix.of.doc == 'docs/memory.md'
+        env:
+          WORDS_A_NOTE: 60 # half as many again as CLAUDE.md asks for, as some hold several decisions
+        run: |
+          [ -f "$DOC" ] || exit 0
+          echo "notes=$(awk -v most="$WORDS_A_NOTE" '/^- / && NF - 1 > most { printf "%s%d (%d words)", (many++ ? ", " : ""), NR, NF - 1 }' "$DOC")" >> "$GITHUB_OUTPUT"
+      - name: Claude shortens the notes that are still long
+        if: steps.long.outputs.notes != ''
+        continue-on-error: true # what the first run did stays either way
+        timeout-minutes: 15
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          display_report: true
+          claude_args: |
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git diff:*),Bash(wc:*)"
+          prompt: |
+            # Shorten the notes that are still too long
+
+            `docs/memory.md` is read into every session, so each word of it costs every time. An entry there is one line of about 40 words at most (`CLAUDE.md`, "Shared memory"). A run before you has shortened the file, which may hold only a part of the doc here, and these lines are still too long: ${{ steps.long.outputs.notes }}.
+
+            Go through every one of them and write it anew, in as few words as say it; leave all other lines, and the order, as they are. An entry stays one line that begins with `- `. Edit no other file.
+
+            - What stays: what was decided or learned, by whom and when, why, what was turned down, what to do or to keep to, what is still open or not built, and its links.
+            - What goes: how it was found out, figures that only illustrate, how the finished thing works or looks, and whatever the doc or rule it links to tells as well.
+            - Lose no decision of the owner's and no lesson. An entry that holds several may stay longer than 40 words, but hardly any is as short as it can be. Drop no entry and join none.
+            - What an agent chose by itself still says so where you keep it.
       - name: Hand on this part of the doc, and nothing else
         env:
           PART: ${{ matrix.of.part }}
