@@ -1,6 +1,6 @@
-# Shared: weekly docs cleanup. Claude trims and reorganises a project's
-# markdown docs; this workflow keeps only the edits it may make, then opens one
-# PR for the owner to review. Claude itself can't commit or push.
+# Shared: weekly docs cleanup. Claude cuts each of a project's markdown docs down
+# to what the code can't say, and all of it becomes one PR for the owner to review.
+# Each doc has a run of Claude of its own, which can neither commit nor push.
 # The project's caller sets the schedule and passes CLAUDE_CODE_OAUTH_TOKEN.
 name: Docs cleanup
 
@@ -14,148 +14,194 @@ permissions:
   contents: read
 
 jobs:
-  cleanup:
+  # Which docs to go through: none while the last cleanup's PR waits for review, nor, on the schedule,
+  # when no .md file changed since the project's last successful run. Started by hand, it always goes through all.
+  docs:
+    name: Anything to clean up?
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       actions: read
-      contents: write
-      pull-requests: write
-    env:
-      GH_TOKEN: ${{ github.token }}
+      contents: read
+      pull-requests: read
+    outputs:
+      docs: ${{ steps.docs.outputs.docs }}
     steps:
       - uses: michaltalaga/project-template/.github/actions/fetch-code@main
         with:
           fetch-depth: 0
-
-      # Skip while the last cleanup PR waits for review, and when no .md file
-      # changed since the project's last successful run.
-      - name: Anything to clean up?
-        id: gate
+      - id: docs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STARTED_BY: ${{ github.event_name }}
         run: |
-          skip() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          skip() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; echo "docs=[]" >> "$GITHUB_OUTPUT"; exit 0; }
           open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
             --jq '[.[] | select(.head.ref | startswith("docs-cleanup/"))] | length')
           [ "$open" = 0 ] || skip "Skipped: a docs cleanup PR is still open."
-          # In a shared workflow, GITHUB_WORKFLOW_REF names the project's caller.
-          caller=$(basename "${GITHUB_WORKFLOW_REF%%@*}")
-          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$caller/runs?status=success&per_page=1" \
-            --jq '.workflow_runs[0].head_sha // empty')
-          if [ -n "$last" ] && git diff --quiet "$last" HEAD -- '*.md' 2>/dev/null; then
-            skip "Skipped: no docs changed since the last run ($last)."
+          if [ "$STARTED_BY" != workflow_dispatch ]; then
+            # In a shared workflow, GITHUB_WORKFLOW_REF names the project's caller.
+            caller=$(basename "${GITHUB_WORKFLOW_REF%%@*}")
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$caller/runs?status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty')
+            if [ -n "$last" ] && git diff --quiet "$last" HEAD -- '*.md' 2>/dev/null; then
+              skip "Skipped: no docs changed since the last run ($last)."
+            fi
           fi
-          echo "run=true" >> "$GITHUB_OUTPUT"
+          # The instructions Claude works by aren't its to change, and a doc of a few lines has nothing to cut.
+          docs=$(git -c core.quotePath=false ls-files '*.md' | while IFS= read -r doc; do
+            case "$doc" in CLAUDE.md | */CLAUDE.md | prompts/* | .claude/* | .github/*) continue ;; esac
+            [ "$(wc -w < "$doc")" -lt 200 ] || echo "$doc"
+          done | jq -Rnc '[inputs]')
+          [ "$docs" != "[]" ] || skip "Skipped: no doc is long enough to cut."
+          echo "docs=$docs" >> "$GITHUB_OUTPUT"
 
-      - if: steps.gate.outputs.run == 'true'
-        name: Claude cleans up the docs
+  clean:
+    name: ${{ matrix.doc }}
+    needs: docs
+    if: needs.docs.outputs.docs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 5 # leaves machines for the project's CI
+      matrix:
+        doc: ${{ fromJSON(needs.docs.outputs.docs) }}
+    env:
+      DOC: ${{ matrix.doc }}
+    steps:
+      - uses: michaltalaga/project-template/.github/actions/fetch-code@main
+        timeout-minutes: 8
+      - name: Claude cuts the doc
         id: claude
+        timeout-minutes: 35
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           display_report: true
           claude_args: |
-            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git ls-files:*),Bash(git log:*),Bash(git diff:*),Bash(git status:*),Bash(git mv:*),Bash(git rm:*),Bash(mkdir:*),Bash(ls:*)"
-            --json-schema '{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"]}'
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git ls-files:*),Bash(git diff:*),Bash(ls:*),Bash(wc:*)"
+            --json-schema '{"type":"object","properties":{"removed":{"type":"string"},"flagged":{"type":"array","items":{"type":"string"}}},"required":["removed","flagged"]}'
           prompt: |
-            # Clean up the docs
+            # Cut one doc down to what the code can't say
 
-            You run in GitHub Actions once a week. Keep the repository's markdown docs short, current and in one place. You only edit files: the workflow commits your edits and opens one pull request, and the repository's owner reviews it before anything reaches `main`. Follow `CLAUDE.md`, especially its "Documentation" section: docs say only what the code can't. The project's own rules come first: where `CLAUDE.md` or `.claude/rules/` say what a doc holds, where it lives or how it is kept, they win over the steps below.
+            This run is about one file: `${{ matrix.doc }}`. Runs beside this one do the project's other docs. Edit that file and no other. The workflow puts all the edits in one pull request, which the repository's owner reviews before anything reaches `main`, and git keeps what was there. So cut boldly: these docs have always failed by keeping too much, never by losing something.
 
-            ## Scope
+            Follow `CLAUDE.md`, especially its "Documentation" section. Where `CLAUDE.md` or `.claude/rules/` say what this very doc holds or how it is kept, they win over what follows.
 
-            - **Edit:** every tracked `.md` file (`git ls-files '*.md'`), including `docs/memory.md`.
-            - **Never edit, move or delete:** any `CLAUDE.md`, and anything under `prompts/`, `.claude/` or `.github/`. When one of them is outdated, duplicated or contradicts the code, flag it in your summary instead.
-            - Change no other kind of file. The workflow throws away every edit outside this scope.
+            ## The one question
 
-            ## What to do
+            Ask it of every paragraph, list item and entry: **does this tell something nobody could find out from the code, its tests and its content files?**
 
-            1. **Remove what restates the code:** file lists, function signatures, step-by-step logic, settings copied from config files.
-            2. **Remove what no longer matches the code.** Check the code before you remove anything. Design docs describe the product as planned: something not built yet is not outdated. Remove a plan only when the code or a later decision contradicts it. A record of decisions (other than `docs/memory.md`, which step 5 covers) keeps every entry, a replaced one too, beside what replaced it: never remove an entry because the code or a later entry differs from it. When unsure, keep it and flag it.
-            3. **Merge duplicates** so each topic lives in one place, and link to it from the others.
-            4. **Organise:** give the docs a clear structure under `docs/`. Move files with `git mv`, then fix every link to a moved file or removed section. Never move a `README.md` (it is its folder's page, and a package's README ships with the package), nor a file that something you may not edit names, by path or by name: a `CLAUDE.md`, a file under `.claude/` or `.github/`, the code or its config. You can't fix those references, so flag the move instead.
-            5. **`docs/memory.md`:** keep one line per entry. Drop entries that are outdated or already said in another doc, `CLAUDE.md`, `.claude/rules/` or the code; merge entries that say the same thing.
-            6. **Keep** intent, high-level design, decisions, the options weighed and turned down, and the reasons for them.
+            It stays if it tells:
 
-            Don't add new content and don't reword text that is fine. If nothing needs to change, change nothing.
+            - why something is as it is: the reason, or the problem it solves;
+            - what the owner or another person asked for or decided, and when;
+            - what was weighed, tried or turned down, and why;
+            - the high-level design: the few ideas the whole rests on;
+            - something about the world outside the code that took effort to find out;
+            - what a person or an agent has to do or to keep to;
+            - what is planned and not built yet.
 
-            ## Summary
+            It goes if it tells:
 
-            Return `summary`: markdown for the pull request description, in plain English, one line per item:
+            - how the finished thing works, behaves, looks, sounds or is laid out: what happens when, in which order, how many, how large, how long, with which exceptions. The code says all of that, so this is a second copy, which every change to the code has to change too. It goes even where it is correct, well written and interesting;
+            - lists of files, functions, fields, options, settings or steps;
+            - which details an agent chose by itself. Those are in the code, and aren't decisions of the owner. Keep one only for a reason that would stop somebody from undoing it by mistake;
+            - what used to be there. If why it was dropped still matters, that takes one short sentence;
+            - what another place in this doc says too.
 
-            - **Removed:** what, from which file, and why.
-            - **Merged or moved:** what went where.
-            - **Flagged:** problems in files you may not edit, or things you were unsure about.
+            A test for each sentence: would it become wrong through a change to the code that keeps the intent? Then it goes.
 
-            Leave out a heading that has no items. If you changed nothing, say so in one line.
+            Most paragraphs are a mix: a decision and its reason, and then how it was carried out. Keep the first in a sentence or two, close to the doc's own words, and drop the second. Never leave a paragraph whole because part of it is worth keeping.
 
-      - if: steps.gate.outputs.run == 'true'
-        name: Keep only the edits the cleanup may make
-        id: scope
-        run: |
-          # Stages every change, then reverts each one the docs cleanup may not
-          # make: anything that is not a .md file, and the instruction files
-          # Claude may only flag. Lists each reverted path.
-          is_allowed() {
-            case "$1" in
-              CLAUDE.md | */CLAUDE.md | prompts/* | .claude/* | .github/*) return 1 ;;
-              *.md) return 0 ;;
-              *) return 1 ;;
-            esac
-          }
-          revert() {
-            if git cat-file -e "HEAD:$1" 2>/dev/null; then
-              git checkout HEAD -- "$1"
-            else
-              git rm --cached --quiet -- "$1"
-              rm -f -- "$1"
-            fi
-          }
-          git add --all
-          reverted="$RUNNER_TEMP/reverted.txt"
-          : > "$reverted"
-          git diff --cached --name-only --no-renames -z | while IFS= read -r -d '' path; do
-            if ! is_allowed "$path"; then
-              revert "$path"
-              echo "$path" >> "$reverted"
-            fi
-          done
-          echo "reverted=$reverted" >> "$GITHUB_OUTPUT"
+            ## How to work
 
-      - if: steps.gate.outputs.run == 'true'
-        name: Open the pull request
+            1. Read the whole file, in parts if it is long, then go through it from the first line to the last. Its length is no reason to leave it alone: a long file is what you are here for. Rewriting it section by section is quicker than many small edits.
+            2. Look in the code where you can't tell whether something is built. If it is, its description goes. If it isn't, it is a plan and stays. What you remove needs no checking otherwise.
+            3. Leave the file at its path. Keep a heading that another file names (search for the doc's name), unless nothing is left under it. Links to other docs have to go on working.
+            4. Add nothing new, and leave a sentence alone that passes the test.
+            5. If the doc passes the test as it is, change nothing.
+
+            `docs/memory.md` is read into every session, so each word of it costs every time. An entry there is one or two sentences, about 40 words at most: what was decided or learned, by whom and when, and why. How a lesson was come by goes, what to do about it stays. An entry that another doc or a rule tells as well shrinks to the decision and its link, or goes. So does one about something that no longer exists, unless it stops somebody from trying it again.
+
+            ## Answer
+
+            - `removed`: what kinds of things you took out, in one or two plain sentences; empty if nothing.
+            - `flagged`: what the owner should know, one short sentence each: what you weren't sure about, and what is outdated or contradicts the code in a file you may not edit. Usually empty.
+      - name: Hand on the doc's own changes, and nothing else
         env:
           CLAUDE_OUTPUT: ${{ steps.claude.outputs.structured_output }}
-          REVERTED: ${{ steps.scope.outputs.reverted }}
-          REVIEWER: ${{ github.repository_owner }}
+        run: |
+          mkdir cleaned
+          before=$(git show "HEAD:$DOC" | wc -w)
+          [ -f "$DOC" ] || git checkout --quiet HEAD -- "$DOC"
+          git diff --binary HEAD -- "$DOC" > cleaned/changes.patch
+          jq -n --arg doc "$DOC" --argjson before "$before" --argjson after "$(wc -w < "$DOC")" --arg out "$CLAUDE_OUTPUT" \
+            '{doc: $doc, before: $before, after: $after} + ($out | fromjson? // {removed: "", flagged: ["Claude gave no answer about this doc."]})' > cleaned/about.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cleaned-doc-${{ strategy.job-index }}
+          path: cleaned
+          retention-days: 7
+
+  pull-request:
+    name: Open the pull request
+    needs: [docs, clean]
+    if: ${{ !cancelled() && needs.docs.outputs.docs != '' && needs.docs.outputs.docs != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: michaltalaga/project-template/.github/actions/fetch-code@main
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: cleaned-doc-*
+          path: ${{ runner.temp }}/cleaned
+      - name: Put the docs together
+        id: together
+        env:
+          DOCS: ${{ needs.docs.outputs.docs }}
+          CLEANED: ${{ runner.temp }}/cleaned
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          summary=$(jq -rn --arg out "$CLAUDE_OUTPUT" '($out | fromjson? // {}) | .summary // "Claude gave no summary."')
-          if git diff --cached --quiet; then
-            printf 'Nothing to clean up.\n\n%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          branch="docs-cleanup/$(date -u +%Y-%m-%d)"
+          for patch in "$CLEANED"/*/changes.patch; do
+            [ ! -s "$patch" ] || git apply --index "$patch"
+          done
+          body="$RUNNER_TEMP/pr-body.md"
+          jq -rs --argjson docs "$DOCS" --arg run "$RUN_URL" '
+            sort_by(.after - .before) as $all
+            | ($all | map(select(.before != .after or .removed != ""))) as $changed
+            | ($docs - ($all | map(.doc))) as $missing
+            | "Every sentence here had to answer one question: does it tell something nobody could find out from the code? \($all | map(.before) | add // 0) words were read, and \($all | map(.after) | add // 0) are left.\n",
+              "| Doc | Words before | After |", "| --- | ---: | ---: |",
+              ($all[] | "| `\(.doc)` | \(.before) | \(.after) |"),
+              (if any($changed[]; .removed != "") then "\n### Removed\n", ($changed[] | select(.removed != "") | "- `\(.doc)`: \(.removed)") else empty end),
+              (if any($all[]; .flagged != []) then "\n### For you to look at\n", ($all[] | .doc as $doc | .flagged[] | "- `\($doc)`: \(.)") else empty end),
+              (if $missing != [] then "\n### Not done\n\nThe run failed for these, so they are as they were:\n", ($missing[] | "- `\(.)`") else empty end),
+              "\n---\n_Docs cleanup by Claude Code ([run](\($run)))._"
+          ' "$CLEANED"/*/about.json > "$body"
+          cat "$body" >> "$GITHUB_STEP_SUMMARY"
+          if git diff --cached --quiet; then echo "changed=false"; else echo "changed=true"; fi >> "$GITHUB_OUTPUT"
+      - name: Open the pull request
+        if: steps.together.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWER: ${{ github.repository_owner }}
+        run: |
+          branch="docs-cleanup/$(date -u +%Y-%m-%d)-$GITHUB_RUN_ID"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -q -c "$branch"
-          git commit -q -m "Clean up the docs" -m "Weekly docs cleanup by Claude, from project-template's shared workflow."
+          git commit -q -m "Clean up the docs" -m "Docs cleanup by Claude, from project-template's shared workflow."
           git push -q origin "$branch"
-
-          body="$RUNNER_TEMP/pr-body.md"
-          {
-            echo "$summary"
-            if [ -s "$REVERTED" ]; then
-              printf '\n### Edits dropped\n\nThe cleanup may only edit docs, so these changes were thrown away:\n\n'
-              # shellcheck disable=SC2016 # the backticks are markdown, not a command
-              sed 's/.*/- `&`/' "$REVERTED"
-            fi
-            printf '\n---\n_Weekly docs cleanup by Claude Code ([run](%s))._\n' "$RUN_URL"
-          } > "$body"
-
           if ! number=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="Docs cleanup $(date -u +%Y-%m-%d)" \
-              -f head="$branch" -f base=main -F body=@"$body" --jq .number); then
+              -f head="$branch" -f base=main -F body=@"$RUNNER_TEMP/pr-body.md" --jq .number); then
             echo "Couldn't open the PR. Turn on Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests', or open it by hand: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi

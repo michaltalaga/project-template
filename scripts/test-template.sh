@@ -11,7 +11,7 @@
 # it pushed, starts on a branch only while that stands at the commit that failed, and opens an issue when Claude left neither a fix nor an issue, nor started the run again; its issues are closed once the check they tell of passes;
 # the Dependabot fixer starts only while the branch stands at the commit that failed, merges only a fix that passes, and otherwise says why on the PR;
 # a branch that passed is merged into main, forward or beside newer work, and deleted, but not when it has moved on or conflicts with main; the issues about any other branch that main holds by then are closed too;
-# one that conflicts already isn't even tested, unless only in the notes that both sides added, which are joined; the check runs nothing for a branch that changes only Markdown outside the app; gh asks again while GitHub can't be reached, and a fetch gives up when it stops sending; an announcement carries the commit's title; and in a project made from two
+# one that conflicts already isn't even tested, unless only in the notes that both sides added, which are joined; the check runs nothing for a branch that changes only Markdown outside the app; gh asks again while GitHub can't be reached, and a fetch gives up when it stops sending; the docs cleanup goes through every doc, keeps of each run only its own doc's changes, and tells how much is left; an announcement carries the commit's title; and in a project made from two
 # stand-in templates: scripts/update-templates.ts updates the base, then the layer, each in a commit of
 # its own, refuses a working tree with changes, and stops at a conflict.
 # Needs node, npm, git, uv, jq and shellcheck.
@@ -792,6 +792,66 @@ for file in sys.argv[1:]:
 PY
 )" "" "What has no limit"
 expect "$(grep -rl "uses: actions/checkout" "$ROOT/.github" | sort | sed "s#$ROOT/##" | tr '\n' ' ')" ".github/actions/fetch-code/action.yml .github/workflows/test-template.yml " "What fetches the code by itself"
+
+VARIANT=docs-cleanup
+CLEANUP="$WORK_ALL/docs-cleanup"
+mkdir -p "$CLEANUP/bin" "$CLEANUP/project/docs" "$CLEANUP/project/.claude/rules"
+# docs_script <job> <step's name or id>: that step's script.
+docs_script() { uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"] if sys.argv[3] in (step.get("name"), step.get("id"))))' "$ROOT/.github/workflows/docs-cleanup.yml" "$1" "$2"; }
+docs_script docs docs > "$CLEANUP/list.sh"
+docs_script clean "Hand on the doc's own changes, and nothing else" > "$CLEANUP/hand-on.sh"
+docs_script pull-request together > "$CLEANUP/together.sh"
+in_docs() { git -C "$CLEANUP/project" -c user.name=test -c user.email=test@example.com "$@"; }
+long() { seq -f "$1 %g" -s " " 150; }
+in_docs init --quiet --initial-branch main
+for doc in "docs/a plan.md" docs/memory.md CLAUDE.md .claude/rules/rule.md; do long word > "$CLEANUP/project/$doc"; done
+echo "Too short to cut." > "$CLEANUP/project/docs/short.md"
+echo code > "$CLEANUP/project/code.ts"
+in_docs add --all && in_docs commit --quiet -m "Docs"
+# A stand-in for gh: OPEN docs cleanup PRs wait, and the last successful run was of the commit LAST.
+cat > "$CLEANUP/bin/gh" <<'SH2'
+#!/usr/bin/env bash
+case "$*" in
+  *"/pulls?state=open"*) echo "$OPEN" ;;
+  *"/workflows/docs-cleanup.yml/runs?status=success"*) echo "$LAST" ;;
+  *) echo "Unexpected: gh $*" >&2; exit 1 ;;
+esac
+SH2
+chmod +x "$CLEANUP/bin/gh"
+# to_clean <event> <open PRs> <commit of the last run>: the docs that Claude is to go through.
+to_clean() {
+  : > "$CLEANUP/output"
+  (cd "$CLEANUP/project" && PATH="$CLEANUP/bin:$PATH" STARTED_BY="$1" OPEN="$2" LAST="$3" GITHUB_REPOSITORY=owner/name GITHUB_WORKFLOW_REF="owner/name/.github/workflows/docs-cleanup.yml@refs/heads/main" GITHUB_OUTPUT="$CLEANUP/output" GITHUB_STEP_SUMMARY="$CLEANUP/summary" bash -e "$CLEANUP/list.sh") && sed -n 's/^docs=//p' "$CLEANUP/output"
+}
+BOTH='["docs/a plan.md","docs/memory.md"]'
+
+step "The docs cleanup goes through every doc but Claude's own instructions and the very short, when one has changed or somebody starts it"
+expect "$(to_clean schedule 0 "")" "$BOTH" "The first run"
+expect "$(to_clean schedule 0 "$(in_docs rev-parse HEAD)")" "[]" "No doc changed"
+expect "$(to_clean workflow_dispatch 0 "$(in_docs rev-parse HEAD)")" "$BOTH" "Started by hand"
+expect "$(to_clean workflow_dispatch 1 "")" "[]" "The last PR is still open"
+
+step "Of each run only its own doc's changes are kept, and the PR tells how much is left of each"
+# clean_doc <number> <doc> <answer>: hands on what a run left in the project, and undoes it there.
+clean_doc() {
+  (cd "$CLEANUP/project" && DOC="$2" CLAUDE_OUTPUT="$3" bash -e "$CLEANUP/hand-on.sh")
+  mkdir -p "$CLEANUP/cleaned" && mv "$CLEANUP/project/cleaned" "$CLEANUP/cleaned/cleaned-doc-$1"
+  in_docs reset --quiet --hard && in_docs clean --quiet -d --force
+}
+echo "The reason alone." > "$CLEANUP/project/docs/a plan.md"; echo changed > "$CLEANUP/project/code.ts"; rm "$CLEANUP/project/docs/memory.md"
+clean_doc 0 "docs/a plan.md" '{"removed":"What the code says.","flagged":["The rules are long."]}'
+rm "$CLEANUP/project/docs/memory.md"
+clean_doc 1 docs/memory.md ""
+together() { (cd "$CLEANUP/project" && DOCS="$1" CLEANED="$CLEANUP/cleaned" RUN_URL=https://example.com/run RUNNER_TEMP="$CLEANUP" GITHUB_OUTPUT="$CLEANUP/output" GITHUB_STEP_SUMMARY="$CLEANUP/summary" bash -e "$CLEANUP/together.sh"); }
+: > "$CLEANUP/output"
+together '["docs/a plan.md","docs/memory.md","docs/failed.md"]'
+expect "$(cat "$CLEANUP/output") $(in_docs diff --cached --name-only)" "changed=true docs/a plan.md" "What is changed"
+for told in '| `docs/a plan.md` | 300 | 3 |' '| `docs/memory.md` | 300 | 300 |' '- `docs/a plan.md`: What the code says.' '- `docs/a plan.md`: The rules are long.' '- `docs/memory.md`: Claude gave no answer about this doc.' '- `docs/failed.md`'; do
+  grep -qxF -e "$told" "$CLEANUP/pr-body.md" || { echo "The PR doesn't say: $told"; cat "$CLEANUP/pr-body.md"; exit 1; }
+done
+in_docs reset --quiet --hard; rm -r "$CLEANUP/cleaned/cleaned-doc-0"; : > "$CLEANUP/output"
+together '["docs/memory.md"]'
+expect "$(cat "$CLEANUP/output")" "changed=false" "With nothing cut"
 
 VARIANT=announce
 ANNOUNCE="$WORK_ALL/announce"

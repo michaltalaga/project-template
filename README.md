@@ -20,7 +20,7 @@ Copier asks for the project's name, the owner's name, the app's folder (`.` when
 - If it asks for it, work tested before it is in `main`: whoever has some pushes it to a branch `to-main/<topic>`, which CI tests, merges into `main` once it passes, and deletes. One that conflicts with `main` fails at once, before the tests; notes that both added to `docs/memory.md` are joined and are no conflict (`.github/actions/join-notes`). Branches are tested side by side; what is merged with newer work is checked joined with it first (its types, and the app's script `test:joined`, if it has one, for its quick tests), and tested again on `main`. Claude fixes a branch that fails, or conflicts with `main`, as it does `main`, and a git hook refuses Claude's own pushes to `main`.
 - Workflows that hand work on by events (below), so none of them names another.
 - Dependabot, for versions at least a week old, whose PRs merge when the check passes. When it fails, Claude fixes the update, and the workflow, not Claude, tests the fix and merges it; what isn't merged is told of, in a comment on the PR. Where work is tested before it is in `main`, a failing update goes the way of all other work instead: Fix CI fixes its branch or opens an issue, and `into-main.yml` tests and merges it.
-- A weekly docs cleanup by Claude, as one PR for the owner to review.
+- A weekly docs cleanup by Claude, which cuts each doc down to what the code can't say, as one PR for the owner to review.
 
 ## How changes reach projects
 
