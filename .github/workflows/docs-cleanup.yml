@@ -1,6 +1,7 @@
 # Shared: weekly docs cleanup. Claude cuts each of a project's markdown docs down
 # to what the code can't say, and all of it becomes one PR for the owner to review.
-# Each doc has a run of Claude of its own, which can neither commit nor push.
+# Each doc has a run of Claude of its own, a long one a run for each part of it, as one run
+# for all of a long doc gives up on it. None of them can commit or push.
 # The project's caller sets the schedule and passes CLAUDE_CODE_OAUTH_TOKEN.
 name: Docs cleanup
 
@@ -25,7 +26,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      docs: ${{ steps.docs.outputs.docs }}
+      parts: ${{ steps.docs.outputs.parts }}
     steps:
       - uses: michaltalaga/project-template/.github/actions/fetch-code@main
         with:
@@ -34,8 +35,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           STARTED_BY: ${{ github.event_name }}
+          WORDS_A_RUN: 4000
         run: |
-          skip() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; echo "docs=[]" >> "$GITHUB_OUTPUT"; exit 0; }
+          skip() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; echo "parts=[]" >> "$GITHUB_OUTPUT"; exit 0; }
           open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
             --jq '[.[] | select(.head.ref | startswith("docs-cleanup/"))] | length')
           [ "$open" = 0 ] || skip "Skipped: a docs cleanup PR is still open."
@@ -49,17 +51,26 @@ jobs:
             fi
           fi
           # The instructions Claude works by aren't its to change, and a doc of a few lines has nothing to cut.
-          docs=$(git -c core.quotePath=false ls-files '*.md' | while IFS= read -r doc; do
+          # A long doc is shared out in even parts, each from a heading, a list item or an empty line on.
+          parts=$(git -c core.quotePath=false ls-files '*.md' | while IFS= read -r doc; do
             case "$doc" in CLAUDE.md | */CLAUDE.md | prompts/* | .claude/* | .github/*) continue ;; esac
-            [ "$(wc -w < "$doc")" -lt 200 ] || echo "$doc"
-          done | jq -Rnc '[inputs]')
-          [ "$docs" != "[]" ] || skip "Skipped: no doc is long enough to cut."
-          echo "docs=$docs" >> "$GITHUB_OUTPUT"
+            words=$(wc -w < "$doc")
+            [ "$words" -ge 200 ] || continue
+            awk -v words="$words" -v most="$WORDS_A_RUN" '
+              BEGIN { parts = int((words + most - 1) / most); from = made = 1 }
+              /^(#|- |$)/ && made < parts && read >= made * words / parts { print from, NR - 1; from = NR; made++ }
+              { read += NF }
+              END { print from, NR }' "$doc" |
+              jq -Rnc --arg doc "$doc" '[inputs | split(" ") | map(tonumber)] as $all
+                | $all | to_entries[] | {doc: $doc, part: (.key + 1), parts: ($all | length), from: .value[0], to: .value[1]}'
+          done | jq -sc .)
+          [ "$parts" != "[]" ] || skip "Skipped: no doc is long enough to cut."
+          echo "parts=$parts" >> "$GITHUB_OUTPUT"
 
   clean:
-    name: ${{ matrix.doc }}
+    name: ${{ matrix.of.doc }}${{ matrix.of.parts > 1 && format(' ({0} of {1})', matrix.of.part, matrix.of.parts) || '' }}
     needs: docs
-    if: needs.docs.outputs.docs != '[]'
+    if: needs.docs.outputs.parts != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
@@ -68,12 +79,18 @@ jobs:
       fail-fast: false
       max-parallel: 5 # leaves machines for the project's CI
       matrix:
-        doc: ${{ fromJSON(needs.docs.outputs.docs) }}
+        of: ${{ fromJSON(needs.docs.outputs.parts) }}
     env:
-      DOC: ${{ matrix.doc }}
+      DOC: ${{ matrix.of.doc }}
+      FROM: ${{ matrix.of.from }}
+      TO: ${{ matrix.of.to }}
     steps:
       - uses: michaltalaga/project-template/.github/actions/fetch-code@main
         timeout-minutes: 8
+      - name: Leave only this run's part in the doc
+        run: |
+          git show "HEAD:$DOC" | sed -n "$FROM,${TO}p" > "$RUNNER_TEMP/before.md"
+          cp "$RUNNER_TEMP/before.md" "$DOC"
       - name: Claude cuts the doc
         id: claude
         timeout-minutes: 35
@@ -88,7 +105,7 @@ jobs:
           prompt: |
             # Cut one doc down to what the code can't say
 
-            This run is about one file: `${{ matrix.doc }}`. Runs beside this one do the project's other docs. Edit that file and no other. The workflow puts all the edits in one pull request, which the repository's owner reviews before anything reaches `main`, and git keeps what was there. So cut boldly: these docs have always failed by keeping too much, never by losing something.
+            This run is about one file: `${{ matrix.of.doc }}`. Runs beside this one do the project's other docs. Edit that file and no other. ${{ matrix.of.parts > 1 && format('The doc is long, so the file holds only part {0} of {1} of it here, which may begin or end in the middle of a section; other runs do the other parts, and the workflow puts them together again. Do all of your part, and add nothing to stand in for the rest.', matrix.of.part, matrix.of.parts) || '' }} The workflow puts all the edits in one pull request, which the repository's owner reviews before anything reaches `main`, and git keeps what was there. So cut boldly: these docs have always failed by keeping too much. But cutting is mostly shortening: what passes the question below stays, in fewer words.
 
             Follow `CLAUDE.md`, especially its "Documentation" section. Where `CLAUDE.md` or `.claude/rules/` say what this very doc holds or how it is kept, they win over what follows.
 
@@ -128,20 +145,29 @@ jobs:
 
             `docs/memory.md` is read into every session, so each word of it costs every time. An entry there is one or two sentences, about 40 words at most: what was decided or learned, by whom and when, and why. How a lesson was come by goes, what to do about it stays. An entry that another doc or a rule tells as well shrinks to the decision and its link, or goes. So does one about something that no longer exists, unless it stops somebody from trying it again.
 
+            Lessons (how a tool, a library or a machine behaves, what went wrong and what to do about it) are found out at a price and mostly written nowhere else. Shorten each, but drop one only once you have searched the code and seen that nothing it is about is used any more.
+
             ## Answer
 
             - `removed`: what kinds of things you took out, in one or two plain sentences; empty if nothing.
             - `flagged`: what the owner should know, one short sentence each: what you weren't sure about, and what is outdated or contradicts the code in a file you may not edit. Usually empty.
-      - name: Hand on the doc's own changes, and nothing else
+      - name: Hand on this part of the doc, and nothing else
         env:
+          PART: ${{ matrix.of.part }}
+          LAST: ${{ matrix.of.part == matrix.of.parts }}
           CLAUDE_OUTPUT: ${{ steps.claude.outputs.structured_output }}
         run: |
+          before="$RUNNER_TEMP/before.md"
           mkdir cleaned
-          before=$(git show "HEAD:$DOC" | wc -w)
-          [ -f "$DOC" ] || git checkout --quiet HEAD -- "$DOC"
-          git diff --binary HEAD -- "$DOC" > cleaned/changes.patch
-          jq -n --arg doc "$DOC" --argjson before "$before" --argjson after "$(wc -w < "$DOC")" --arg out "$CLAUDE_OUTPUT" \
-            '{doc: $doc, before: $before, after: $after} + ($out | fromjson? // {removed: "", flagged: ["Claude gave no answer about this doc."]})' > cleaned/about.json
+          [ -f "$DOC" ] || cp "$before" "$DOC"
+          cp "$DOC" cleaned/part.md
+          if [ "$LAST" != true ]; then
+            # The next part goes on below: on a line of its own, and after an empty one if there was one.
+            [ -z "$(tail -c 1 cleaned/part.md)" ] || echo >> cleaned/part.md
+            [ -n "$(tail -n 1 "$before")" ] || [ -z "$(tail -n 1 cleaned/part.md)" ] || echo >> cleaned/part.md
+          fi
+          jq -n --arg doc "$DOC" --argjson part "$PART" --argjson before "$(wc -w < "$before")" --argjson after "$(wc -w < "$DOC")" --arg out "$CLAUDE_OUTPUT" \
+            '{doc: $doc, part: $part, before: $before, after: $after} + ($out | fromjson? // {removed: "", flagged: ["Claude gave no answer about this doc."]})' > cleaned/about.json
       - uses: actions/upload-artifact@v7
         with:
           name: cleaned-doc-${{ strategy.job-index }}
@@ -151,7 +177,7 @@ jobs:
   pull-request:
     name: Open the pull request
     needs: [docs, clean]
-    if: ${{ !cancelled() && needs.docs.outputs.docs != '' && needs.docs.outputs.docs != '[]' }}
+    if: ${{ !cancelled() && needs.docs.outputs.parts != '' && needs.docs.outputs.parts != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -166,24 +192,34 @@ jobs:
       - name: Put the docs together
         id: together
         env:
-          DOCS: ${{ needs.docs.outputs.docs }}
+          PARTS: ${{ needs.docs.outputs.parts }}
           CLEANED: ${{ runner.temp }}/cleaned
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          for patch in "$CLEANED"/*/changes.patch; do
-            [ ! -s "$patch" ] || git apply --index "$patch"
-          done
+          # Each doc anew from its parts, one whose run failed as it was.
+          jq -c '.[]' <<< "$PARTS" > "$RUNNER_TEMP/parts"
+          run=0
+          while IFS= read -r part; do
+            doc=$(jq -r .doc <<< "$part")
+            [ "$(jq .part <<< "$part")" != 1 ] || : > "$doc"
+            if [ -f "$CLEANED/cleaned-doc-$run/part.md" ]; then cat "$CLEANED/cleaned-doc-$run/part.md"
+            else git show "HEAD:$doc" | sed -n "$(jq -r '"\(.from),\(.to)p"' <<< "$part")"; fi >> "$doc"
+            git add -- "$doc"
+            run=$((run + 1))
+          done < "$RUNNER_TEMP/parts"
           body="$RUNNER_TEMP/pr-body.md"
-          jq -rs --argjson docs "$DOCS" --arg run "$RUN_URL" '
-            sort_by(.after - .before) as $all
+          jq -rs --argjson parts "$PARTS" --arg run "$RUN_URL" '
+            . as $done
+            | (group_by(.doc) | map({doc: .[0].doc, before: (map(.before) | add), after: (map(.after) | add), removed: (sort_by(.part) | map(.removed | select(. != "")) | join(" ")), flagged: (sort_by(.part) | map(.flagged[]) | unique)}) | sort_by(.after - .before)) as $all
             | ($all | map(select(.before != .after or .removed != ""))) as $changed
-            | ($docs - ($all | map(.doc))) as $missing
+            | ($parts | map(. as $part | select(any($done[]; .doc == $part.doc and .part == $part.part) | not)
+                | "`\(.doc)`" + (if .parts > 1 then ", part \(.part) of \(.parts)" else "" end))) as $missing
             | "Every sentence here had to answer one question: does it tell something nobody could find out from the code? \($all | map(.before) | add // 0) words were read, and \($all | map(.after) | add // 0) are left.\n",
               "| Doc | Words before | After |", "| --- | ---: | ---: |",
               ($all[] | "| `\(.doc)` | \(.before) | \(.after) |"),
               (if any($changed[]; .removed != "") then "\n### Removed\n", ($changed[] | select(.removed != "") | "- `\(.doc)`: \(.removed)") else empty end),
               (if any($all[]; .flagged != []) then "\n### For you to look at\n", ($all[] | .doc as $doc | .flagged[] | "- `\($doc)`: \(.)") else empty end),
-              (if $missing != [] then "\n### Not done\n\nThe run failed for these, so they are as they were:\n", ($missing[] | "- `\(.)`") else empty end),
+              (if $missing != [] then "\n### Not done\n\nThe run failed for these, so they are as they were:\n", ($missing[] | "- \(.)") else empty end),
               "\n---\n_Docs cleanup by Claude Code ([run](\($run)))._"
           ' "$CLEANED"/*/about.json > "$body"
           cat "$body" >> "$GITHUB_STEP_SUMMARY"

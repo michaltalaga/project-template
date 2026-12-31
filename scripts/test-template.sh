@@ -799,7 +799,8 @@ mkdir -p "$CLEANUP/bin" "$CLEANUP/project/docs" "$CLEANUP/project/.claude/rules"
 # docs_script <job> <step's name or id>: that step's script.
 docs_script() { uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"] if sys.argv[3] in (step.get("name"), step.get("id"))))' "$ROOT/.github/workflows/docs-cleanup.yml" "$1" "$2"; }
 docs_script docs docs > "$CLEANUP/list.sh"
-docs_script clean "Hand on the doc's own changes, and nothing else" > "$CLEANUP/hand-on.sh"
+docs_script clean "Leave only this run's part in the doc" > "$CLEANUP/take-part.sh"
+docs_script clean "Hand on this part of the doc, and nothing else" > "$CLEANUP/hand-on.sh"
 docs_script pull-request together > "$CLEANUP/together.sh"
 in_docs() { git -C "$CLEANUP/project" -c user.name=test -c user.email=test@example.com "$@"; }
 long() { seq -f "$1 %g" -s " " 150; }
@@ -821,9 +822,9 @@ chmod +x "$CLEANUP/bin/gh"
 # to_clean <event> <open PRs> <commit of the last run>: the docs that Claude is to go through.
 to_clean() {
   : > "$CLEANUP/output"
-  (cd "$CLEANUP/project" && PATH="$CLEANUP/bin:$PATH" STARTED_BY="$1" OPEN="$2" LAST="$3" GITHUB_REPOSITORY=owner/name GITHUB_WORKFLOW_REF="owner/name/.github/workflows/docs-cleanup.yml@refs/heads/main" GITHUB_OUTPUT="$CLEANUP/output" GITHUB_STEP_SUMMARY="$CLEANUP/summary" bash -e "$CLEANUP/list.sh") && sed -n 's/^docs=//p' "$CLEANUP/output"
+  (cd "$CLEANUP/project" && PATH="$CLEANUP/bin:$PATH" STARTED_BY="$1" OPEN="$2" LAST="$3" GITHUB_REPOSITORY=owner/name GITHUB_WORKFLOW_REF="owner/name/.github/workflows/docs-cleanup.yml@refs/heads/main" GITHUB_OUTPUT="$CLEANUP/output" GITHUB_STEP_SUMMARY="$CLEANUP/summary" WORDS_A_RUN="${4:-4000}" bash -e "$CLEANUP/list.sh") && sed -n 's/^parts=//p' "$CLEANUP/output"
 }
-BOTH='["docs/a plan.md","docs/memory.md"]'
+BOTH='[{"doc":"docs/a plan.md","part":1,"parts":1,"from":1,"to":1},{"doc":"docs/memory.md","part":1,"parts":1,"from":1,"to":1}]'
 
 step "The docs cleanup goes through every doc but Claude's own instructions and the very short, when one has changed or somebody starts it"
 expect "$(to_clean schedule 0 "")" "$BOTH" "The first run"
@@ -831,27 +832,38 @@ expect "$(to_clean schedule 0 "$(in_docs rev-parse HEAD)")" "[]" "No doc changed
 expect "$(to_clean workflow_dispatch 0 "$(in_docs rev-parse HEAD)")" "$BOTH" "Started by hand"
 expect "$(to_clean workflow_dispatch 1 "")" "[]" "The last PR is still open"
 
-step "Of each run only its own doc's changes are kept, and the PR tells how much is left of each"
-# clean_doc <number> <doc> <answer>: hands on what a run left in the project, and undoes it there.
-clean_doc() {
-  (cd "$CLEANUP/project" && DOC="$2" CLAUDE_OUTPUT="$3" bash -e "$CLEANUP/hand-on.sh")
+step "A long doc is shared out in parts, each from a heading, a list item or an empty line on"
+{ echo "# Notes"; echo; for entry in 1 2 3 4 5 6; do echo "- $entry $(long note)"; done; echo; echo "## More"; echo; long more; echo; } > "$CLEANUP/project/docs/memory.md"
+in_docs commit --quiet --all -m "A long doc"
+MEMORY="$(wc -l < "$CLEANUP/project/docs/memory.md")"
+PARTS="$(to_clean workflow_dispatch 0 "" 1000 | jq -c '[.[] | select(.doc == "docs/memory.md")]')"
+expect "$(jq -r 'map("\(.part)/\(.parts) \(.from)-\(.to)") | join(", ")' <<< "$PARTS")" "1/3 1-5, 2/3 6-7, 3/3 8-$MEMORY" "The parts"
+ALL="$(jq -c '[{doc: "docs/a plan.md", part: 1, parts: 1, from: 1, to: 1}] + .' <<< "$PARTS")"
+
+step "Of each run only its own part is kept, and the PR tells how much is left of each doc"
+# clean_part <number> <answer> <what the run does to the doc>: a run for that part of ALL.
+clean_part() {
+  local of; of="$(jq -c ".[$1]" <<< "$ALL")"
+  export DOC PART FROM TO LAST; DOC="$(jq -r .doc <<< "$of")"; PART="$(jq .part <<< "$of")"; FROM="$(jq .from <<< "$of")"; TO="$(jq .to <<< "$of")"; LAST="$(jq '.part == .parts' <<< "$of")"
+  (cd "$CLEANUP/project" && export RUNNER_TEMP="$CLEANUP" CLAUDE_OUTPUT="$2" && bash -e "$CLEANUP/take-part.sh" && bash -e -c "$3" && bash -e "$CLEANUP/hand-on.sh")
   mkdir -p "$CLEANUP/cleaned" && mv "$CLEANUP/project/cleaned" "$CLEANUP/cleaned/cleaned-doc-$1"
   in_docs reset --quiet --hard && in_docs clean --quiet -d --force
 }
-echo "The reason alone." > "$CLEANUP/project/docs/a plan.md"; echo changed > "$CLEANUP/project/code.ts"; rm "$CLEANUP/project/docs/memory.md"
-clean_doc 0 "docs/a plan.md" '{"removed":"What the code says.","flagged":["The rules are long."]}'
-rm "$CLEANUP/project/docs/memory.md"
-clean_doc 1 docs/memory.md ""
-together() { (cd "$CLEANUP/project" && DOCS="$1" CLEANED="$CLEANUP/cleaned" RUN_URL=https://example.com/run RUNNER_TEMP="$CLEANUP" GITHUB_OUTPUT="$CLEANUP/output" GITHUB_STEP_SUMMARY="$CLEANUP/summary" bash -e "$CLEANUP/together.sh"); }
-: > "$CLEANUP/output"
-together '["docs/a plan.md","docs/memory.md","docs/failed.md"]'
-expect "$(cat "$CLEANUP/output") $(in_docs diff --cached --name-only)" "changed=true docs/a plan.md" "What is changed"
-for told in '| `docs/a plan.md` | 300 | 3 |' '| `docs/memory.md` | 300 | 300 |' '- `docs/a plan.md`: What the code says.' '- `docs/a plan.md`: The rules are long.' '- `docs/memory.md`: Claude gave no answer about this doc.' '- `docs/failed.md`'; do
+together() { : > "$CLEANUP/output"; (cd "$CLEANUP/project" && PARTS="$ALL" CLEANED="$CLEANUP/cleaned" RUN_URL=https://example.com/run RUNNER_TEMP="$CLEANUP" GITHUB_OUTPUT="$CLEANUP/output" GITHUB_STEP_SUMMARY="$CLEANUP/summary" bash -e "$CLEANUP/together.sh"); }
+NOTHING='{"removed":"","flagged":[]}'
+for run in 0 1 2 3; do clean_part "$run" "$NOTHING" true; done
+together
+expect "$(cat "$CLEANUP/output")" "changed=false" "With nothing cut"
+in_docs reset --quiet --hard; rm -r "$CLEANUP/cleaned"
+clean_part 0 '{"removed":"What the code says.","flagged":["The rules are long."]}' 'echo "The reason alone." > "$DOC"; echo changed > code.ts; rm docs/memory.md'
+clean_part 1 '{"removed":"Old notes.","flagged":[]}' 'printf "# Notes\n\n- one" > "$DOC"'
+clean_part 3 "" 'rm "$DOC"'
+together
+expect "$(cat "$CLEANUP/output") $(in_docs diff --cached --name-only | tr '\n' ' ')" "changed=true docs/a plan.md docs/memory.md " "What is changed"
+expect "$(cat "$CLEANUP/project/docs/memory.md"; echo end)" "$(printf '# Notes\n\n- one\n'; in_docs show HEAD:docs/memory.md | sed -n '6,$p'; echo end)" "The doc put together, the part whose run failed as it was"
+for told in '| `docs/a plan.md` | 300 | 3 |' '- `docs/a plan.md`: What the code says.' '- `docs/a plan.md`: The rules are long.' '- `docs/memory.md`: Old notes.' '- `docs/memory.md`: Claude gave no answer about this doc.' '- `docs/memory.md`, part 2 of 3'; do
   grep -qxF -e "$told" "$CLEANUP/pr-body.md" || { echo "The PR doesn't say: $told"; cat "$CLEANUP/pr-body.md"; exit 1; }
 done
-in_docs reset --quiet --hard; rm -r "$CLEANUP/cleaned/cleaned-doc-0"; : > "$CLEANUP/output"
-together '["docs/memory.md"]'
-expect "$(cat "$CLEANUP/output")" "changed=false" "With nothing cut"
 
 VARIANT=announce
 ANNOUNCE="$WORK_ALL/announce"
