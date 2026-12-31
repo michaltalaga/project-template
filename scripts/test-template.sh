@@ -799,14 +799,15 @@ mkdir -p "$CLEANUP/bin" "$CLEANUP/project/docs" "$CLEANUP/project/.claude/rules"
 # docs_script <job> <step's name or id>: that step's script.
 docs_script() { uvx --quiet --with pyyaml python -I -c 'import sys, yaml; print(next(step["run"] for step in yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"] if sys.argv[3] in (step.get("name"), step.get("id"))))' "$ROOT/.github/workflows/docs-cleanup.yml" "$1" "$2"; }
 docs_script docs docs > "$CLEANUP/list.sh"
-docs_script clean "Leave only this run's part in the doc" > "$CLEANUP/take-part.sh"
+docs_script clean "Copy this run's part of the doc" > "$CLEANUP/take-part.sh"
 docs_script clean "Which notes are still long" > "$CLEANUP/long.sh"
 docs_script clean "Hand on this part of the doc, and nothing else" > "$CLEANUP/hand-on.sh"
 docs_script pull-request together > "$CLEANUP/together.sh"
 in_docs() { git -C "$CLEANUP/project" -c user.name=test -c user.email=test@example.com "$@"; }
 long() { seq -f "$1 %g" -s " " 150; }
 in_docs init --quiet --initial-branch main
-for doc in "docs/a plan.md" docs/memory.md CLAUDE.md .claude/rules/rule.md; do long word > "$CLEANUP/project/$doc"; done
+for doc in "docs/a plan.md" docs/memory.md CLAUDE.md .claude/rules/rule.md .claude/README.md; do long word > "$CLEANUP/project/$doc"; done
+{ echo "These rules come from the Copier template \`owner/app-template\`."; long word; } > "$CLEANUP/project/.claude/rules/shared.md"
 echo "Too short to cut." > "$CLEANUP/project/docs/short.md"
 echo code > "$CLEANUP/project/code.ts"
 in_docs add --all && in_docs commit --quiet -m "Docs"
@@ -825,12 +826,12 @@ to_clean() {
   : > "$CLEANUP/output"
   (cd "$CLEANUP/project" && PATH="$CLEANUP/bin:$PATH" STARTED_BY="$1" OPEN="$2" LAST="$3" GITHUB_REPOSITORY=owner/name GITHUB_WORKFLOW_REF="owner/name/.github/workflows/docs-cleanup.yml@refs/heads/main" GITHUB_OUTPUT="$CLEANUP/output" GITHUB_STEP_SUMMARY="$CLEANUP/summary" WORDS_A_RUN="${4:-4000}" bash -e "$CLEANUP/list.sh") && sed -n 's/^parts=//p' "$CLEANUP/output"
 }
-BOTH='[{"doc":"docs/a plan.md","part":1,"parts":1,"from":1,"to":1},{"doc":"docs/memory.md","part":1,"parts":1,"from":1,"to":1}]'
+TO_CUT='[{"doc":".claude/rules/rule.md","part":1,"parts":1,"from":1,"to":1},{"doc":"docs/a plan.md","part":1,"parts":1,"from":1,"to":1},{"doc":"docs/memory.md","part":1,"parts":1,"from":1,"to":1}]'
 
-step "The docs cleanup goes through every doc but Claude's own instructions and the very short, when one has changed or somebody starts it"
-expect "$(to_clean schedule 0 "")" "$BOTH" "The first run"
+step "The docs cleanup goes through every doc and rule but CLAUDE.md, rules that came from a template and the very short, when one has changed or somebody starts it"
+expect "$(to_clean schedule 0 "")" "$TO_CUT" "The first run"
 expect "$(to_clean schedule 0 "$(in_docs rev-parse HEAD)")" "[]" "No doc changed"
-expect "$(to_clean workflow_dispatch 0 "$(in_docs rev-parse HEAD)")" "$BOTH" "Started by hand"
+expect "$(to_clean workflow_dispatch 0 "$(in_docs rev-parse HEAD)")" "$TO_CUT" "Started by hand"
 expect "$(to_clean workflow_dispatch 1 "")" "[]" "The last PR is still open"
 
 step "A long doc is shared out in parts, each from a heading, a list item or an empty line on"
@@ -843,7 +844,7 @@ ALL="$(jq -c '[{doc: "docs/a plan.md", part: 1, parts: 1, from: 1, to: 1}] + .' 
 
 step "The notes that are still long after a run are named for a second one"
 # still_long <doc>: what the second run is told of it.
-still_long() { : > "$CLEANUP/output"; (cd "$CLEANUP/project" && DOC="$1" WORDS_A_NOTE=60 GITHUB_OUTPUT="$CLEANUP/output" bash -e "$CLEANUP/long.sh"); sed -n 's/^notes=//p' "$CLEANUP/output"; }
+still_long() { : > "$CLEANUP/output"; (cd "$CLEANUP/project" && CUT="$1" WORDS_A_NOTE=60 GITHUB_OUTPUT="$CLEANUP/output" bash -e "$CLEANUP/long.sh"); sed -n 's/^notes=//p' "$CLEANUP/output"; }
 { echo "# Notes"; echo; long text; echo; echo "- $(long note)"; echo "- A short one."; echo "- one $(long note)"; } > "$CLEANUP/project/notes.md"
 expect "$(still_long notes.md)" "5 (300 words), 7 (301 words)" "The long notes, but no text beside them"
 echo "- A short one." > "$CLEANUP/project/notes.md"
@@ -855,7 +856,7 @@ step "Of each run only its own part is kept, and the PR tells how much is left o
 # clean_part <number> <answer> <what the run does to the doc>: a run for that part of ALL.
 clean_part() {
   local of; of="$(jq -c ".[$1]" <<< "$ALL")"
-  export DOC PART FROM TO LAST; DOC="$(jq -r .doc <<< "$of")"; PART="$(jq .part <<< "$of")"; FROM="$(jq .from <<< "$of")"; TO="$(jq .to <<< "$of")"; LAST="$(jq '.part == .parts' <<< "$of")"
+  export DOC CUT=doc-to-cut.md PART FROM TO LAST; DOC="$(jq -r .doc <<< "$of")"; PART="$(jq .part <<< "$of")"; FROM="$(jq .from <<< "$of")"; TO="$(jq .to <<< "$of")"; LAST="$(jq '.part == .parts' <<< "$of")"
   (cd "$CLEANUP/project" && export RUNNER_TEMP="$CLEANUP" CLAUDE_OUTPUT="$2" && bash -e "$CLEANUP/take-part.sh" && bash -e -c "$3" && bash -e "$CLEANUP/hand-on.sh")
   mkdir -p "$CLEANUP/cleaned" && mv "$CLEANUP/project/cleaned" "$CLEANUP/cleaned/cleaned-doc-$1"
   in_docs reset --quiet --hard && in_docs clean --quiet -d --force
@@ -866,9 +867,9 @@ for run in 0 1 2 3; do clean_part "$run" "$NOTHING" true; done
 together
 expect "$(cat "$CLEANUP/output")" "changed=false" "With nothing cut"
 in_docs reset --quiet --hard; rm -r "$CLEANUP/cleaned"
-clean_part 0 '{"removed":"What the code says.","flagged":["The rules are long."]}' 'echo "The reason alone." > "$DOC"; echo changed > code.ts; rm docs/memory.md'
-clean_part 1 '{"removed":"Old notes.","flagged":[]}' 'printf "# Notes\n\n- one" > "$DOC"'
-clean_part 3 "" 'rm "$DOC"'
+clean_part 0 '{"removed":"What the code says.","flagged":["The rules are long."]}' 'echo "The reason alone." > "$CUT"; echo changed > code.ts; rm docs/memory.md'
+clean_part 1 '{"removed":"Old notes.","flagged":[]}' 'printf "# Notes\n\n- one" > "$CUT"'
+clean_part 3 "" 'rm "$CUT"'
 together
 expect "$(cat "$CLEANUP/output") $(in_docs diff --cached --name-only | tr '\n' ' ')" "changed=true docs/a plan.md docs/memory.md " "What is changed"
 expect "$(cat "$CLEANUP/project/docs/memory.md"; echo end)" "$(printf '# Notes\n\n- one\n'; in_docs show HEAD:docs/memory.md | sed -n '6,$p'; echo end)" "The doc put together, the part whose run failed as it was"

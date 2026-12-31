@@ -51,10 +51,15 @@ jobs:
               skip "Skipped: no docs changed since the last run ($last)."
             fi
           fi
-          # The instructions Claude works by aren't its to change, and a doc of a few lines has nothing to cut.
+          # CLAUDE.md and prompts aren't this job's to change, nor is a rule that came from a template, which that
+          # rule names in its first lines. A doc of a few lines has nothing to cut.
           # A long doc is shared out in even parts, each from a heading, a list item or an empty line on.
           parts=$(git -c core.quotePath=false ls-files '*.md' | while IFS= read -r doc; do
-            case "$doc" in CLAUDE.md | */CLAUDE.md | prompts/* | .claude/* | .github/*) continue ;; esac
+            case "$doc" in
+              CLAUDE.md | */CLAUDE.md | prompts/* | .github/*) continue ;;
+              .claude/rules/*) if head -n 8 "$doc" | grep -q '[a-z]-template'; then continue; fi ;;
+              .claude/*) continue ;;
+            esac
             words=$(wc -w < "$doc")
             [ "$words" -ge 200 ] || continue
             awk -v words="$words" -v most="$WORDS_A_RUN" '
@@ -83,15 +88,16 @@ jobs:
         of: ${{ fromJSON(needs.docs.outputs.parts) }}
     env:
       DOC: ${{ matrix.of.doc }}
+      CUT: doc-to-cut.md # a copy, as Claude Code refuses to edit files in .claude/, and so that a run sees the other parts too
       FROM: ${{ matrix.of.from }}
       TO: ${{ matrix.of.to }}
     steps:
       - uses: michaltalaga/project-template/.github/actions/fetch-code@main
         timeout-minutes: 8
-      - name: Leave only this run's part in the doc
+      - name: Copy this run's part of the doc
         run: |
           git show "HEAD:$DOC" | sed -n "$FROM,${TO}p" > "$RUNNER_TEMP/before.md"
-          cp "$RUNNER_TEMP/before.md" "$DOC"
+          cp "$RUNNER_TEMP/before.md" "$CUT"
       - name: Claude cuts the doc
         id: claude
         timeout-minutes: 35
@@ -106,7 +112,9 @@ jobs:
           prompt: |
             # Cut one doc down to what the code can't say
 
-            This run is about one file: `${{ matrix.of.doc }}`. Runs beside this one do the project's other docs. Edit that file and no other. ${{ matrix.of.parts > 1 && format('The doc is long, so the file holds only part {0} of {1} of it here, which may begin or end in the middle of a section; other runs do the other parts, and the workflow puts them together again. Do all of your part, and add nothing to stand in for the rest.', matrix.of.part, matrix.of.parts) || '' }} The workflow puts all the edits in one pull request, which the repository's owner reviews before anything reaches `main`, and git keeps what was there. So cut boldly: these docs have always failed by keeping too much. But cutting is mostly shortening: what passes the question below stays, in fewer words.
+            This run is about `${{ matrix.of.doc }}`, and `doc-to-cut.md` is a copy of it: cut that file, and edit no other. ${{ matrix.of.parts > 1 && format('The doc is long, so the copy holds only part {0} of {1}, which may begin or end in the middle of a section; other runs do the other parts, and the workflow puts them together again. Do all of your part, and add nothing to stand in for the rest. Where two parts tell the same, the earlier one keeps it.', matrix.of.part, matrix.of.parts) || '' }} Runs beside this one do the project's other docs. The workflow puts all the edits in one pull request, which the repository's owner reviews before anything reaches `main`, and git keeps what was there.
+
+            So cut boldly. These docs have always failed by keeping too much, and an owner who was shown a cleanup that had kept well over half found that too little had gone. A doc that was written while the thing was being built mostly keeps a third of its words or less: if you are left with more than half, go through it once more. One that has been cut like this before may only have a few new sentences to lose.
 
             Follow `CLAUDE.md`, especially its "Documentation" section. Where `CLAUDE.md` or `.claude/rules/` say what this very doc holds or how it is kept, they win over what follows.
 
@@ -122,15 +130,16 @@ jobs:
             - the high-level design: the few ideas the whole rests on;
             - something about the world outside the code that took effort to find out;
             - what a person or an agent has to do or to keep to;
-            - what is planned and not built yet, or is still for the owner to pick or judge.
+            - what is planned and not built yet, or a choice the owner still has to make.
 
             It goes if it tells:
 
             - how the finished thing works, behaves, looks, sounds or is laid out: what happens when, in which order, how many, how large, how long, with which exceptions. The code says all of that, so this is a second copy, which every change to the code has to change too. It goes even where it is correct, well written and interesting;
             - lists of files, functions, fields, options, settings or steps;
-            - which details an agent chose by itself. Those are in the code, and aren't decisions of the owner. Keep one only for a reason that would stop somebody from undoing it by mistake;
+            - which details an agent chose by itself, and lists of what the owner hasn't judged yet. Those are in the code, and aren't decisions of the owner. One sentence at the top of the doc may say that whatever isn't said to be the owner's is open to them. Keep such a detail only for a reason that would stop somebody from undoing it by mistake;
             - what used to be there. If why it was dropped still matters, that takes one short sentence;
-            - what another place in this doc says too.
+            - which test checks something, which helper does it, or how it is found out, unless a reader has to begin there and would never find it;
+            - what another place in this doc says too, or another doc, whose subject it is.
 
             A test for each sentence: would it become wrong through a change to the code that keeps the intent? Then it goes.
 
@@ -140,18 +149,28 @@ jobs:
 
             1. Read the whole file, in parts if it is long, then go through it from the first line to the last. Its length is no reason to leave it alone: a long file is what you are here for. Rewriting it section by section is quicker than many small edits.
             2. Look in the code where you can't tell whether something is built. If it is, its description goes. If it isn't, it is a plan and stays. What you remove needs no checking otherwise.
-            3. Leave the file at its path. Keep a heading that another file names (search for the doc's name), unless nothing is left under it. Links to other docs have to go on working.
+            3. Keep a heading that another file names (search for the doc's name), unless nothing is left under it. Links to other docs have to go on working, from where the doc itself lies. Leave front matter as it is.
             4. Add nothing new, and leave a sentence alone that passes the test.
             5. If the doc passes the test as it is, change nothing.
 
-            `docs/memory.md` is read into every session, so each word of it costs every time. An entry there is one or two sentences, about 40 words at most: what was decided or learned, by whom and when, and why. How a lesson was come by goes, what to do about it stays. An entry that another doc or a rule tells as well shrinks to the decision and its link, or goes. So does one about something that no longer exists, unless it stops somebody from trying it again. Where you keep something an agent chose by itself, the entry still says so, or it reads as the owner's decision.
+            ## Rules, in `.claude/rules/`
 
-            Lessons (how a tool, a library or a machine behaves, what went wrong and what to do about it) are found out at a price and mostly written nowhere else. Shorten each, but drop one only once you have searched the code and seen that nothing it is about is used any more.
+            They are read into every session, so each word costs every time. A rule says what a session has to keep to or do and wouldn't guess, why, and the one place to begin from: a folder, a function, a command. How the thing it guards is built, and which files, tests, fields and options there are, goes.
+
+            ## Notes, in `docs/memory.md`
+
+            It is read into every session as well, and holds only what no other file does. So an entry goes, however true and dearly bought:
+
+            - if it tells of a part of the project that has a doc or a rule of its own, and that one holds the decision too. Open it and look; what it lacks stays here, shortened;
+            - if the code holds the lesson by now: a helper that does it right, a test that fails otherwise, a comment that says why. Search for it;
+            - if it is about something that no longer exists or is used, unless it stops somebody from trying it again.
+
+            What stays is one or two sentences, about 40 words at most: what was decided or learned, by whom and when, and why. How a lesson was come by goes, what to do about it stays. Several entries about one thing become one. A lesson about a tool, a library or a machine that the code holds nowhere was found out at a price: shorten it, but don't drop it. Where you keep something an agent chose by itself, the entry still says so, or it reads as the owner's decision.
 
             ## Answer
 
             - `removed`: what kinds of things you took out, in one or two plain sentences; empty if nothing.
-            - `flagged`: what the owner should know, one short sentence each: what you weren't sure about, and what is outdated or contradicts the code in a file you may not edit. Usually empty.
+            - `flagged`: what the owner should know, one short sentence each: what you weren't sure about, what is outdated or contradicts the code in a file you may not edit, and that this whole doc could be deleted, if it is a plan that was replaced or a brainstorm long settled. Usually empty.
       # A run may shorten a few notes of its part and stop, so what is still long is counted, and gets one more run.
       - name: Which notes are still long
         id: long
@@ -159,8 +178,8 @@ jobs:
         env:
           WORDS_A_NOTE: 60 # half as many again as CLAUDE.md asks for, as some hold several decisions
         run: |
-          [ -f "$DOC" ] || exit 0
-          echo "notes=$(awk -v most="$WORDS_A_NOTE" '/^- / && NF - 1 > most { printf "%s%d (%d words)", (many++ ? ", " : ""), NR, NF - 1 }' "$DOC")" >> "$GITHUB_OUTPUT"
+          [ -f "$CUT" ] || exit 0
+          echo "notes=$(awk -v most="$WORDS_A_NOTE" '/^- / && NF - 1 > most { printf "%s%d (%d words)", (many++ ? ", " : ""), NR, NF - 1 }' "$CUT")" >> "$GITHUB_OUTPUT"
       - name: Claude shortens the notes that are still long
         if: steps.long.outputs.notes != ''
         continue-on-error: true # what the first run did stays either way
@@ -175,9 +194,9 @@ jobs:
           prompt: |
             # Shorten the notes that are still too long
 
-            `docs/memory.md` is read into every session, so each word of it costs every time. An entry there is one line of about 40 words at most (`CLAUDE.md`, "Shared memory"). A run before you has shortened the file, which may hold only a part of the doc here, and these lines are still too long: ${{ steps.long.outputs.notes }}.
+            `docs/memory.md` is read into every session, so each word of it costs every time. An entry there is one line of about 40 words at most (`CLAUDE.md`, "Shared memory"). `doc-to-cut.md` is a copy of it, or of a part of it, which a run before you has shortened, and these lines are still too long: ${{ steps.long.outputs.notes }}.
 
-            Go through every one of them and write it anew, in as few words as say it; leave all other lines, and the order, as they are. An entry stays one line that begins with `- `. Edit no other file.
+            Go through every one of them and write it anew, in as few words as say it; leave all other lines, and the order, as they are. An entry stays one line that begins with `- `. Edit `doc-to-cut.md` and no other file.
 
             - What stays: what was decided or learned, by whom and when, why, what was turned down, what to do or to keep to, what is still open or not built, and its links.
             - What goes: how it was found out, figures that only illustrate, how the finished thing works or looks, and whatever the doc or rule it links to tells as well.
@@ -191,14 +210,14 @@ jobs:
         run: |
           before="$RUNNER_TEMP/before.md"
           mkdir cleaned
-          [ -f "$DOC" ] || cp "$before" "$DOC"
-          cp "$DOC" cleaned/part.md
+          [ -f "$CUT" ] || cp "$before" "$CUT"
+          cp "$CUT" cleaned/part.md
           if [ "$LAST" != true ]; then
             # The next part goes on below: on a line of its own, and after an empty one if there was one.
             [ -z "$(tail -c 1 cleaned/part.md)" ] || echo >> cleaned/part.md
             [ -n "$(tail -n 1 "$before")" ] || [ -z "$(tail -n 1 cleaned/part.md)" ] || echo >> cleaned/part.md
           fi
-          jq -n --arg doc "$DOC" --argjson part "$PART" --argjson before "$(wc -w < "$before")" --argjson after "$(wc -w < "$DOC")" --arg out "$CLAUDE_OUTPUT" \
+          jq -n --arg doc "$DOC" --argjson part "$PART" --argjson before "$(wc -w < "$before")" --argjson after "$(wc -w < "$CUT")" --arg out "$CLAUDE_OUTPUT" \
             '{doc: $doc, part: $part, before: $before, after: $after} + ($out | fromjson? // {removed: "", flagged: ["Claude gave no answer about this doc."]})' > cleaned/about.json
       - uses: actions/upload-artifact@v7
         with:

@@ -12,7 +12,7 @@ Templates layered on top of this one (any other `.copier-answers.<name>.yml` in 
 
 ## Shared memory
 
-When you learn something lasting (a decision, a preference of {{ owner_name }}'s, a fact that cost effort to find), add it to `docs/memory.md` in one line of about 40 words at most, in the same commit as the work: what was decided or learned, by whom and when, and why, never how it was built. Save memory nowhere else: not in Claude Code's auto memory (`~/.claude/projects/*/memory`) and not in a project's own memory, because only the repository is seen by every session. Don't record what the code, this file or the git history already says.
+When you learn something lasting (a decision, a preference of {{ owner_name }}'s, a fact that cost effort to find), add it to `docs/memory.md` in one line of about 40 words at most, in the same commit as the work: what was decided or learned, by whom and when, and why, never how it was built. What is about a part of the project that has a doc of its own goes into that doc instead, never into both. Save memory nowhere else: not in Claude Code's auto memory (`~/.claude/projects/*/memory`) and not in a project's own memory, because only the repository is seen by every session. Don't record what the code, this file, another doc or the git history already says, nor a lesson that a test or a helper holds by now.
 
 @docs/memory.md
 
